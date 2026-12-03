@@ -196,6 +196,9 @@ app.get('/chargers', (req, res) => {
   res.json({ chargers: list });
 });
 
+// Alias for backward compatibility
+app.get('/api/chargers', (req, res) => { res.redirect(307, '/chargers'); });
+
 app.post('/remote-start', async (req, res) => {
   const auth = req.headers['x-api-secret'] || req.headers.authorization;
   if (auth !== API_SECRET && auth !== 'Bearer ' + API_SECRET) {
