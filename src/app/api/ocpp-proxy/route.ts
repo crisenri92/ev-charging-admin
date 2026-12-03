@@ -6,36 +6,48 @@ const SECRET = process.env.OCPP_API_SECRET || 'admin'
 export async function GET() {
   if (!CSMS) return NextResponse.json({ error: 'OCPP_SERVER_URL not set' }, { status: 500 })
   try {
-    const res = await fetch(`${CSMS}/api/chargers`, { cache: 'no-store' })
+    const res = await fetch(`${CSMS}/chargers`, {
+      cache: 'no-store',
+      headers: { 'x-api-secret': SECRET },
+    })
     const data = await res.json()
     return NextResponse.json(data)
-  } catch (e: any) {
-    return NextResponse.json({ error: e.message }, { status: 500 })
+  } catch (e: unknown) {
+    const msg = e instanceof Error ? e.message : 'Unknown error'
+    return NextResponse.json({ error: msg }, { status: 500 })
   }
 }
 
 export async function POST(req: NextRequest) {
   if (!CSMS) return NextResponse.json({ error: 'OCPP_SERVER_URL not set' }, { status: 500 })
-  const { chargerId, action, payload } = await req.json()
+  const body = await req.json()
+  const { chargerId, action, payload } = body
 
-  const paths: Record<string, string> = {
-    'remote-start': `/api/admin/chargers/${chargerId}/remote-start`,
-    'remote-stop':  `/api/admin/chargers/${chargerId}/remote-stop`,
-    'reset':        `/api/admin/chargers/${chargerId}/reset`,
-    'unlock':       `/api/admin/chargers/${chargerId}/unlock`,
+  const knownActions: Record<string, string> = {
+    'remote-start': '/remote-start',
+    'remote-stop': '/remote-stop',
+    'reset': '/reset',
+    'unlock': '/unlock',
+    'get-configuration': '/get-configuration',
+    'change-configuration': '/change-configuration',
   }
-  const path = paths[action]
+
+  const path = knownActions[action]
   if (!path) return NextResponse.json({ error: `Unknown action: ${action}` }, { status: 400 })
 
   try {
     const res = await fetch(`${CSMS}${path}`, {
       method: 'POST',
-      headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${SECRET}` },
-      body: JSON.stringify(payload || {}),
+      headers: {
+        'Content-Type': 'application/json',
+        'x-api-secret': SECRET,
+      },
+      body: JSON.stringify({ chargerId, ...(payload || {}) }),
     })
     const data = await res.json().catch(() => ({}))
     return NextResponse.json({ ok: res.ok, status: res.status, data })
-  } catch (e: any) {
-    return NextResponse.json({ error: e.message }, { status: 500 })
+  } catch (e: unknown) {
+    const msg = e instanceof Error ? e.message : 'Unknown error'
+    return NextResponse.json({ error: msg }, { status: 500 })
   }
 }
