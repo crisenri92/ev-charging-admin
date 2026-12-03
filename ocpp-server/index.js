@@ -19,6 +19,12 @@ const supabase = createClient(SUPABASE_URL, SUPABASE_KEY);
 
 // In-memory charger connections: { chargerId: { ws, currentTransactionId } }
 const chargers = {};
+// Active billing intervals: { chargerId: intervalId }
+const chargingIntervals = {};
+// Charging constants
+const CHARGER_POWER_KW = 7.2;
+const PRICE_PER_KWH = 0.15;
+const BILLING_INTERVAL_MS = 60000;
 // Pending calls waiting for response: { msgId: { resolve, reject, timer } }
 const pending = {};
 let callId = 1;
@@ -37,45 +43,19 @@ function ocppCall(ws, action, payload) {
   });
 }
 
-// --- Pricing helper ---
-
-async function getCurrentPricePerKwh() {
-  try {
-    // Ecuador is UTC-5
-    const ecuadorHour = (new Date().getUTCHours() - 5 + 24) % 24;
-    const { data: rules } = await supabase
-      .from('pricing_rules')
-      .select('price_per_kwh, start_hour, end_hour')
-      .eq('is_active', true)
-      .order('priority', { ascending: true });
-    if (rules && rules.length > 0) {
-      for (const rule of rules) {
-        if (ecuadorHour >= rule.start_hour && ecuadorHour < rule.end_hour) {
-          return rule.price_per_kwh;
-        }
-      }
-      // If no rule matched, return first rule's price as default
-      return rules[0].price_per_kwh;
-    }
-  } catch (e) {
-    console.error('[OCPP] Pricing error:', e.message);
-  }
-  return 0.15; // default fallback
-}
-
 // --- OCPP message handlers ---
 
 async function handleBootNotification(chargerId, payload) {
   console.log('[' + chargerId + '] BootNotification:', payload.chargePointModel, payload.firmwareVersion);
   const updateData = {};
   if (payload.chargePointVendor) updateData.vendor = payload.chargePointVendor;
-  if (payload.chargePointModel) updateData.model = payload.chargePointModel
+  if (payload.chargePointModel) updateData.model = payload.chargePointModel;
   if (payload.firmwareVersion) updateData.firmware = payload.firmwareVersion;
   if (payload.chargePointSerialNumber) updateData.serial_number = payload.chargePointSerialNumber;
   if (Object.keys(updateData).length) {
     await supabase.from('chargers').update(updateData).eq('id', chargerId);
   }
-  return { currentTime: new Date().toISOString(), interval: 25, status: 'Accepted' };
+  return { currentTime: new Date().toISOString(), interval: 300, status: 'Accepted' };
 }
 
 async function handleStatusNotification(chargerId, payload) {
@@ -96,77 +76,72 @@ async function handleStartTransaction(chargerId, payload) {
   console.log('[' + chargerId + '] StartTransaction meter=' + payload.meterStart + ' idTag=' + payload.idTag);
   const transactionId = Date.now();
   if (chargers[chargerId]) chargers[chargerId].currentTransactionId = transactionId;
-  // Insert session so StopTransaction can bill the user
+
+  const userId = payload.idTag || null;
+
+  // Insert session record
   try {
     await supabase.from('charging_sessions').insert({
       charger_id: chargerId,
-      user_id: payload.idTag || null,
+      user_id: userId,
       started_at: new Date().toISOString(),
       meter_start: payload.meterStart || 0,
       status: 'active',
       transaction_id: String(transactionId),
     });
-    console.log('[' + chargerId + '] Session created for user: ' + payload.idTag);
+    console.log('[' + chargerId + '] Session created for user: ' + userId);
   } catch (e) {
     console.error('[' + chargerId + '] Session insert error:', e.message);
   }
+
+  // Start real-time billing interval
+  if (chargingIntervals[chargerId]) clearInterval(chargingIntervals[chargerId]);
+
+  if (userId) {
+    const costPerInterval = (CHARGER_POWER_KW * PRICE_PER_KWH * BILLING_INTERVAL_MS) / 3600000;
+    chargingIntervals[chargerId] = setInterval(async function() {
+      try {
+        const { data: balData } = await supabase
+          .from('user_balances').select('balance').eq('user_id', userId).maybeSingle();
+        if (!balData || balData.balance <= 0) {
+          clearInterval(chargingIntervals[chargerId]);
+          delete chargingIntervals[chargerId];
+          const charger = chargers[chargerId];
+          if (charger && charger.ws.readyState === 1 && charger.currentTransactionId) {
+            ocppCall(charger.ws, 'RemoteStopTransaction', { transactionId: charger.currentTransactionId })
+              .catch(function(e) { console.error('[' + chargerId + '] RemoteStop error:', e.message); });
+          }
+          console.log('[' + chargerId + '] Balance exhausted, stopping charge for user: ' + userId);
+          return;
+        }
+        const newBal = Math.max(0, balData.balance - costPerInterval);
+        await supabase.from('user_balances').update({ balance: newBal }).eq('user_id', userId);
+        console.log('[' + chargerId + '] Billed $' + costPerInterval.toFixed(4) + ' -> balance $' + newBal.toFixed(4));
+      } catch (e) {
+        console.error('[' + chargerId + '] Billing error:', e.message);
+      }
+    }, BILLING_INTERVAL_MS);
+  }
+
   return { transactionId, idTagInfo: { status: 'Accepted' } };
 }
 
 async function handleStopTransaction(chargerId, payload) {
   console.log('[' + chargerId + '] StopTransaction txId=' + payload.transactionId + ' meterStop=' + payload.meterStop);
 
-  // Fetch active session before updating — needed for billing
-  const { data: session } = await supabase
-    .from('charging_sessions')
-    .select('id, user_id, meter_start')
-    .eq('charger_id', chargerId)
-    .eq('status', 'active')
-    .maybeSingle();
+  // Stop real-time billing
+  if (chargingIntervals[chargerId]) {
+    clearInterval(chargingIntervals[chargerId]);
+    delete chargingIntervals[chargerId];
+  }
 
-  const meterStart = (session && session.meter_start != null)
-    ? session.meter_start
-    : (payload.meterStart || 0);
-  const energyWh = (payload.meterStop || 0) - meterStart;
+  const energyWh = (payload.meterStop || 0) - (payload.meterStart || 0);
   const energyKwh = Math.max(0, energyWh / 1000);
-
-  // Mark session completed
   await supabase.from('charging_sessions')
     .update({ status: 'completed', ended_at: new Date().toISOString(), energy_kwh: energyKwh })
     .eq('charger_id', chargerId).eq('status', 'active');
   await supabase.from('chargers').update({ status: 'Available' }).eq('id', chargerId);
   if (chargers[chargerId]) chargers[chargerId].currentTransactionId = null;
-
-  // Auto-billing: deduct cost from user balance
-  if (session && session.user_id && energyKwh > 0) {
-    try {
-      const pricePerKwh = await getCurrentPricePerKwh();
-      const cost = parseFloat((energyKwh * pricePerKwh).toFixed(4));
-      if (cost > 0) {
-        const { data: bal } = await supabase
-          .from('user_balances')
-          .select('balance')
-          .eq('user_id', session.user_id)
-          .maybeSingle();
-        const currentBalance = (bal && bal.balance != null) ? parseFloat(bal.balance) : 0;
-        const newBalance = parseFloat(Math.max(0, currentBalance - cost).toFixed(4));
-        await supabase.from('user_balances')
-          .update({ balance: newBalance })
-          .eq('user_id', session.user_id);
-        await supabase.from('balance_transactions').insert({
-          user_id: session.user_id,
-          amount: -cost,
-          type: 'charge',
-          description: 'Carga eléctrica: ' + energyKwh.toFixed(3) + ' kWh @ $' + pricePerKwh + '/kWh',
-          session_id: session.id,
-        });
-        console.log('[' + chargerId + '] Billed user ' + session.user_id + ': $' + cost + ' (' + energyKwh.toFixed(3) + ' kWh @ $' + pricePerKwh + '/kWh)');
-      }
-    } catch (billingErr) {
-      console.error('[' + chargerId + '] Billing error:', billingErr.message);
-    }
-  }
-
   return { idTagInfo: { status: 'Accepted' } };
 }
 
@@ -289,6 +264,10 @@ wss.on('connection', (ws, request) => {
 
   ws.on('close', (code) => {
     console.log('[OCPP] Disconnected: ' + chargerId + ' (' + code + ')');
+    if (chargingIntervals[chargerId]) {
+      clearInterval(chargingIntervals[chargerId]);
+      delete chargingIntervals[chargerId];
+    }
     delete chargers[chargerId];
   });
 
