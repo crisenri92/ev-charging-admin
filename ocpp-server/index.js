@@ -17,7 +17,7 @@ if (!SUPABASE_URL || !SUPABASE_KEY) {
 
 const supabase = createClient(SUPABASE_URL, SUPABASE_KEY);
 
-// In-memory charger connections: { chargerId: { ws, currentTransactionId } }
+// In-memory charger connections: { chargerId: { ws, currentTransactionId, meterStart } }
 const chargers = {};
 // Active billing intervals: { chargerId: intervalId }
 const chargingIntervals = {};
@@ -75,19 +75,22 @@ async function handleStatusNotification(chargerId, payload) {
 async function handleStartTransaction(chargerId, payload) {
   console.log('[' + chargerId + '] StartTransaction meter=' + payload.meterStart + ' idTag=' + payload.idTag);
   const transactionId = Date.now();
-  if (chargers[chargerId]) chargers[chargerId].currentTransactionId = transactionId;
+  if (chargers[chargerId]) {
+    chargers[chargerId].currentTransactionId = transactionId;
+    chargers[chargerId].meterStart = payload.meterStart || 0;
+  }
 
   const userId = payload.idTag || null;
 
-  // Insert session record
+  // Insert session record using correct DB schema (no meter_start, no transaction_id columns)
   try {
     await supabase.from('charging_sessions').insert({
       charger_id: chargerId,
       user_id: userId,
       started_at: new Date().toISOString(),
-      meter_start: payload.meterStart || 0,
       status: 'active',
-      transaction_id: String(transactionId),
+      cost: 0,
+      connector_id: payload.connectorId || 1,
     });
     console.log('[' + chargerId + '] Session created for user: ' + userId);
   } catch (e) {
@@ -135,82 +138,117 @@ async function handleStopTransaction(chargerId, payload) {
     delete chargingIntervals[chargerId];
   }
 
-  const energyWh = (payload.meterStop || 0) - (payload.meterStart || 0);
+  // Use meterStart stored in memory from StartTransaction
+  const meterStart = (chargers[chargerId] && chargers[chargerId].meterStart != null)
+    ? chargers[chargerId].meterStart : 0;
+  const energyWh = (payload.meterStop || 0) - meterStart;
   const energyKwh = Math.max(0, energyWh / 1000);
+
+  // Fetch active session to calculate duration
+  const { data: session } = await supabase
+    .from('charging_sessions')
+    .select('id, started_at')
+    .eq('charger_id', chargerId)
+    .eq('status', 'active')
+    .maybeSingle();
+
+  const durationSeconds = (session && session.started_at)
+    ? Math.round((Date.now() - new Date(session.started_at).getTime()) / 1000)
+    : 0;
+  const cost = parseFloat((energyKwh * PRICE_PER_KWH).toFixed(4));
+
   await supabase.from('charging_sessions')
-    .update({ status: 'completed', ended_at: new Date().toISOString(), energy_kwh: energyKwh })
+    .update({
+      status: 'completed',
+      ended_at: new Date().toISOString(),
+      energy_kwh: energyKwh,
+      duration_seconds: durationSeconds,
+      cost: cost,
+      stop_reason: payload.reason || null,
+    })
     .eq('charger_id', chargerId).eq('status', 'active');
+
   await supabase.from('chargers').update({ status: 'Available' }).eq('id', chargerId);
   if (chargers[chargerId]) chargers[chargerId].currentTransactionId = null;
   return { idTagInfo: { status: 'Accepted' } };
 }
 
-// --- Express HTTP REST API ---
+// --- Express REST API ---
 
 const app = express();
 app.use(cors());
 app.use(express.json());
 
 app.get('/health', (req, res) => {
-  res.json({ ok: true, connectedChargers: Object.keys(chargers), timestamp: new Date().toISOString() });
+  res.json({ status: 'ok', chargers: Object.keys(chargers), time: new Date().toISOString() });
 });
 
-function requireSecret(req, res, next) {
-  const secret = req.headers['x-ocpp-secret'] || req.query.secret;
-  if (secret !== API_SECRET) return res.status(401).json({ error: 'Unauthorized' });
-  next();
-}
+app.get('/chargers', (req, res) => {
+  const auth = req.headers['x-api-secret'] || req.headers.authorization;
+  if (auth !== API_SECRET && auth !== 'Bearer ' + API_SECRET) {
+    return res.status(401).json({ error: 'Unauthorized' });
+  }
+  const list = Object.entries(chargers).map(([id, c]) => ({
+    id,
+    connected: c.ws.readyState === WebSocket.OPEN,
+    currentTransactionId: c.currentTransactionId,
+  }));
+  res.json({ chargers: list });
+});
 
-app.post('/remote-start', requireSecret, async (req, res) => {
-  const { chargerId, idTag = 'APP_USER', connectorId = 1 } = req.body;
-  if (!chargerId) return res.status(400).json({ error: 'chargerId required' });
+app.post('/remote-start', async (req, res) => {
+  const auth = req.headers['x-api-secret'] || req.headers.authorization;
+  if (auth !== API_SECRET && auth !== 'Bearer ' + API_SECRET) {
+    return res.status(401).json({ error: 'Unauthorized' });
+  }
+  const { chargerId, idTag, connectorId } = req.body;
   const charger = chargers[chargerId];
   if (!charger || charger.ws.readyState !== WebSocket.OPEN) {
-    return res.status(503).json({ error: 'charger_not_connected', chargerId, connected: Object.keys(chargers) });
+    return res.status(404).json({ error: 'Charger not connected' });
   }
   try {
-    const result = await ocppCall(charger.ws, 'RemoteStartTransaction', { idTag, connectorId });
-    console.log('[' + chargerId + '] RemoteStartTransaction:', result);
-    if (result.status === 'Accepted') {
-      res.json({ ok: true, status: result.status });
-    } else {
-      res.status(400).json({ error: 'remote_start_rejected', status: result.status });
-    }
-  } catch (err) {
-    console.error('[' + chargerId + '] RemoteStart error:', err.message);
-    res.status(500).json({ error: err.message });
+    const result = await ocppCall(charger.ws, 'RemoteStartTransaction', {
+      idTag: idTag || 'REMOTE',
+      connectorId: connectorId || 1,
+    });
+    res.json({ success: true, result });
+  } catch (e) {
+    res.status(500).json({ error: e.message });
   }
 });
 
-app.post('/remote-stop', requireSecret, async (req, res) => {
-  const { chargerId } = req.body;
+app.post('/remote-stop', async (req, res) => {
+  const auth = req.headers['x-api-secret'] || req.headers.authorization;
+  if (auth !== API_SECRET && auth !== 'Bearer ' + API_SECRET) {
+    return res.status(401).json({ error: 'Unauthorized' });
+  }
+  const { chargerId, transactionId } = req.body;
   const charger = chargers[chargerId];
   if (!charger || charger.ws.readyState !== WebSocket.OPEN) {
-    return res.status(503).json({ error: 'charger_not_connected' });
+    return res.status(404).json({ error: 'Charger not connected' });
   }
-  const transactionId = charger.currentTransactionId;
-  if (!transactionId) return res.status(400).json({ error: 'no_active_transaction' });
+  const txId = transactionId || charger.currentTransactionId;
+  if (!txId) {
+    return res.status(400).json({ error: 'No active transaction' });
+  }
   try {
-    const result = await ocppCall(charger.ws, 'RemoteStopTransaction', { transactionId });
-    res.json({ ok: true, status: result.status });
-  } catch (err) {
-    res.status(500).json({ error: err.message });
+    const result = await ocppCall(charger.ws, 'RemoteStopTransaction', { transactionId: txId });
+    res.json({ success: true, result });
+  } catch (e) {
+    res.status(500).json({ error: e.message });
   }
 });
 
-// --- HTTP + WebSocket server ---
+// --- Server setup ---
 
 const server = http.createServer(app);
-const wss = new WebSocket.Server({ noServer: true });
 
-server.on('upgrade', (request, socket, head) => {
-  const url = request.url || '';
-  if (url.startsWith('/ocpp/')) {
-    wss.handleUpgrade(request, socket, head, (ws) => wss.emit('connection', ws, request));
-  } else {
-    socket.write('HTTP/1.1 400 Bad Request\r\n\r\n');
-    socket.destroy();
-  }
+const wss = new WebSocket.Server({
+  server,
+  handleProtocols: (protocols) => {
+    if (protocols.has('ocpp1.6')) return 'ocpp1.6';
+    return false;
+  },
 });
 
 wss.on('connection', (ws, request) => {
@@ -218,7 +256,7 @@ wss.on('connection', (ws, request) => {
   const parts = url.split('/');
   const chargerId = decodeURIComponent(parts[parts.length - 1] || 'UNKNOWN');
   console.log('[OCPP] Connected: ' + chargerId + ' from ' + request.socket.remoteAddress);
-  chargers[chargerId] = { ws, currentTransactionId: null };
+  chargers[chargerId] = { ws, currentTransactionId: null, meterStart: null };
 
   ws.on('message', async (rawData) => {
     let msg;
@@ -282,5 +320,5 @@ wss.on('connection', (ws, request) => {
 server.listen(PORT, () => {
   console.log('[OCPP] Server on port ' + PORT);
   console.log('[OCPP] WebSocket: ws://host:' + PORT + '/ocpp/<chargerId>');
-  console.log('[OCPP] REST API:  http://host:' + PORT + '/health');
+  console.log('[OCPP] REST API: http://host:' + PORT + '/health');
 });
