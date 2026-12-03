@@ -6,12 +6,20 @@ const SECRET = process.env.OCPP_API_SECRET || 'admin'
 export async function GET() {
   if (!CSMS) return NextResponse.json({ error: 'OCPP_SERVER_URL not set' }, { status: 500 })
   try {
-    const res = await fetch(`${CSMS}/chargers`, {
+    // Try /api/chargers first (backward compat), then /chargers
+    let res = await fetch(`${CSMS}/api/chargers`, {
       cache: 'no-store',
       headers: { 'x-api-secret': SECRET },
     })
+    if (!res.ok) {
+      res = await fetch(`${CSMS}/chargers`, {
+        cache: 'no-store',
+        headers: { 'x-api-secret': SECRET },
+      })
+    }
     const data = await res.json()
-    return NextResponse.json(data)
+    // Normalize: if data has a chargers array, return that; else return data
+    return NextResponse.json(Array.isArray(data) ? data : (data.chargers ?? data))
   } catch (e: unknown) {
     const msg = e instanceof Error ? e.message : 'Unknown error'
     return NextResponse.json({ error: msg }, { status: 500 })
