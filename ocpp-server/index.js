@@ -96,6 +96,20 @@ async function handleStartTransaction(chargerId, payload) {
   console.log('[' + chargerId + '] StartTransaction meter=' + payload.meterStart + ' idTag=' + payload.idTag);
   const transactionId = Date.now();
   if (chargers[chargerId]) chargers[chargerId].currentTransactionId = transactionId;
+  // Insert session so StopTransaction can bill the user
+  try {
+    await supabase.from('charging_sessions').insert({
+      charger_id: chargerId,
+      user_id: payload.idTag || null,
+      started_at: new Date().toISOString(),
+      meter_start: payload.meterStart || 0,
+      status: 'active',
+      transaction_id: String(transactionId),
+    });
+    console.log('[' + chargerId + '] Session created for user: ' + payload.idTag);
+  } catch (e) {
+    console.error('[' + chargerId + '] Session insert error:', e.message);
+  }
   return { transactionId, idTagInfo: { status: 'Accepted' } };
 }
 
