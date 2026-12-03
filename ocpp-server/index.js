@@ -322,3 +322,40 @@ server.listen(PORT, () => {
   console.log('[OCPP] WebSocket: ws://host:' + PORT + '/ocpp/<chargerId>');
   console.log('[OCPP] REST API: http://host:' + PORT + '/health');
 });
+app.post('/get-configuration', async (req, res) => {
+  const auth = req.headers['x-api-secret'] || req.headers.authorization;
+  if (auth !== API_SECRET && auth !== 'Bearer ' + API_SECRET) {
+    return res.status(401).json({ error: 'Unauthorized' });
+  }
+  const { chargerId, keys } = req.body;
+  const charger = chargers[chargerId];
+  if (!charger || charger.ws.readyState !== WebSocket.OPEN) {
+    return res.status(404).json({ error: 'Charger not connected' });
+  }
+  try {
+    const payload = keys && keys.length ? { key: keys } : {};
+    const result = await ocppCall(charger.ws, 'GetConfiguration', payload);
+    res.json({ success: true, result });
+  } catch (e) {
+    res.status(500).json({ error: e.message });
+  }
+});
+
+app.post('/change-configuration', async (req, res) => {
+  const auth = req.headers['x-api-secret'] || req.headers.authorization;
+  if (auth !== API_SECRET && auth !== 'Bearer ' + API_SECRET) {
+    return res.status(401).json({ error: 'Unauthorized' });
+  }
+  const { chargerId, key, value } = req.body;
+  const charger = chargers[chargerId];
+  if (!charger || charger.ws.readyState !== WebSocket.OPEN) {
+    return res.status(404).json({ error: 'Charger not connected' });
+  }
+  try {
+    const result = await ocppCall(charger.ws, 'ChangeConfiguration', { key, value: String(value) });
+    res.json({ success: true, result });
+  } catch (e) {
+    res.status(500).json({ error: e.message });
+  }
+});
+
