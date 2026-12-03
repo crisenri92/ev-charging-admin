@@ -40,14 +40,29 @@ interface OcrResult {
   sender_name: string | null
 }
 
+interface ActiveSession {
+  id: string
+  charger_name: string | null
+  started_at: string
+  cost: number
+}
+
 type PaymentMethod = 'deuna' | 'transfer'
 type TransferStep = 'bank-info' | 'form' | 'success'
 
 function formatChargingTime(minutes: number): string {
-  if (minutes < 60) return `~${Math.round(minutes)} min�
+  if (minutes < 60) return `~${Math.round(minutes)} min`
   const h = Math.floor(minutes / 60)
   const m = Math.round(minutes % 60)
-  return m > 0 ? `"${h}h ${m}min� : `~${h}h`
+  return m > 0 ? `~${h}h ${m}min` : `~${h}h`
+}
+
+function formatElapsed(seconds: number): string {
+  const h = Math.floor(seconds / 3600)
+  const m = Math.floor((seconds % 3600) / 60)
+  const s = seconds % 60
+  if (h > 0) return `${h.toString().padStart(2,'0')}:${m.toString().padStart(2,'0')}:${s.toString().padStart(2,'0')}`
+  return `${m.toString().padStart(2,'0')}:${s.toString().padStart(2,'0')}`
 }
 
 function WalletContent() {
@@ -66,6 +81,10 @@ function WalletContent() {
 
   const [paymentMethod, setPaymentMethod] = useState<PaymentMethod>('deuna')
 
+  // Active session state
+  const [activeSession, setActiveSession] = useState<ActiveSession | null>(null)
+  const [sessionElapsed, setSessionElapsed] = useState(0)
+
   // Transfer state
   const [transferStep, setTransferStep] = useState<TransferStep>('bank-info')
   const [transferFile, setTransferFile] = useState<File | null>(null)
@@ -81,7 +100,7 @@ function WalletContent() {
 
   useEffect(() => {
     if (searchParams.get('recharge') === 'success') {
-      setToast({ msg: 'â Recarga exitosa. Tu saldo fue actualizado.', type: 'success' })
+      setToast({ msg: '✅ Recarga exitosa. Tu saldo fue actualizado.', type: 'success' })
     }
   }, [searchParams])
 
@@ -112,6 +131,40 @@ function WalletContent() {
     }).catch(() => {})
   }, [loadData])
 
+  // Poll for active charging session
+  useEffect(() => {
+    let interval: ReturnType<typeof setInterval>
+    const checkActiveSession = async () => {
+      try {
+        const { data: { user } } = await supabase.auth.getUser()
+        if (!user) return
+        const { data } = await supabase
+          .from('charging_sessions')
+          .select('id, charger_name, started_at, cost')
+          .eq('user_id', user.id)
+          .eq('status', 'active')
+          .maybeSingle()
+        setActiveSession(data || null)
+        // Refresh balance while charging
+        if (data) loadData()
+      } catch {}
+    }
+    checkActiveSession()
+    interval = setInterval(checkActiveSession, 30000)
+    return () => clearInterval(interval)
+  }, [loadData])
+
+  // Update elapsed seconds every second for active session
+  useEffect(() => {
+    if (!activeSession) { setSessionElapsed(0); return }
+    const update = () => {
+      setSessionElapsed(Math.round((Date.now() - new Date(activeSession.started_at).getTime()) / 1000))
+    }
+    update()
+    const interval = setInterval(update, 1000)
+    return () => clearInterval(interval)
+  }, [activeSession])
+
   const pollPayment = async (paymentId: string, token: string) => {
     setWaitingPayment(true)
     try {
@@ -124,15 +177,15 @@ function WalletContent() {
       if (cancelledRef.current) return
       if (pollData.status === 'approved') {
         setPendingPayment(null)
-        setToast({ msg: 'â Recarga confirmada. Tu saldo fue actualizado.', type: 'success' })
+        setToast({ msg: '✅ Recarga confirmada. Tu saldo fue actualizado.', type: 'success' })
         loadData()
         return
       }
       if (pollData.status === 'failed' || pollData.status === 'expired') {
-        setToast({ msg: 'El pago expirÃ³ o fallÃ³. Intenta de nuevo.', type: 'error' })
+        setToast({ msg: 'El pago expiró o falló. Intenta de nuevo.', type: 'error' })
         return
       }
-      setToast({ msg: 'AÃºn no se confirma el pago. Puedes seguir esperando.', type: 'info' })
+      setToast({ msg: 'Aún no se confirma el pago. Puedes seguir esperando.', type: 'info' })
     } catch {
       if (!cancelledRef.current) {
         setToast({ msg: 'No se pudo consultar el pago. Intenta de nuevo.', type: 'error' })
@@ -163,7 +216,7 @@ function WalletContent() {
       setPendingPayment(payment)
       pollPayment(payment.paymentId, token)
     } catch {
-      setToast({ msg: 'Error de conexiÃ³n. Intenta de nuevo.', type: 'error' })
+      setToast({ msg: 'Error de conexión. Intenta de nuevo.', type: 'error' })
     } finally {
       setRecharging(false)
     }
@@ -222,10 +275,10 @@ function WalletContent() {
       if (!res.ok) throw new Error(data.error || 'Error al enviar la solicitud')
       const status = data.transfer_request?.status
       if (status === 'approved') {
-        setToast({ msg: 'Transferencia aprobada automÃ¡ticamente. Â¡Saldo acreditado!', type: 'success' })
+        setToast({ msg: 'Transferencia aprobada automáticamente. ¡Saldo acreditado!', type: 'success' })
         loadData()
       } else if (status === 'rejected') {
-        setToast({ msg: 'El comprobante no fue vÃ¡lido. Revisa la imagen y vuelve a intentar.', type: 'error' })
+        setToast({ msg: 'El comprobante no fue válido. Revisa la imagen y vuelve a intentar.', type: 'error' })
         return
       }
       setTransferStep('success')
@@ -254,7 +307,7 @@ function WalletContent() {
     setOcrLoading(true)
     try {
       const token = await getToken()
-      if (!token) { setOcrError('No autenticado. Recarga la pÃ¡gina.'); setOcrLoading(false); return }
+      if (!token) { setOcrError('No autenticado. Recarga la página.'); setOcrLoading(false); return }
       const fd = new FormData()
       fd.append('image', file)
       const res = await fetch('/api/ocr', {
@@ -266,7 +319,7 @@ function WalletContent() {
       const json = await res.json()
       const data: OcrResult = json.data ?? {}
       if (data.amount == null && !data.reference_number) {
-        setOcrError('No se pudo leer el comprobante. Intenta con una imagen mÃ¡s clara.')
+        setOcrError('No se pudo leer el comprobante. Intenta con una imagen más clara.')
         setTransferFile(null)
       } else {
         setOcrResult(data)
@@ -280,11 +333,11 @@ function WalletContent() {
   }
 
   function txIcon(type: string, amount: number) {
-    if (type === 'voucher') return 'ð'
-    if (type === 'transfer') return 'ð¦'
-    if (type === 'balance_recharge' || type === 'topup' || type === 'recharge' || amount > 0) return 'ð¸'
-    if (type === 'charge' || type === 'charge_deduction') return 'â¡'
-    return 'ð¸'
+    if (type === 'voucher') return '🎁'
+    if (type === 'transfer') return '🏦'
+    if (type === 'balance_recharge' || type === 'topup' || type === 'recharge' || amount > 0) return '💸'
+    if (type === 'charge' || type === 'charge_deduction') return '⚡'
+    return '💸'
   }
 
   function formatDate(iso: string) {
@@ -299,6 +352,8 @@ function WalletContent() {
   const busy = recharging || waitingPayment
   const availableKwh = (balance ?? 0) / pricePerKwh
   const availableMinutes = (availableKwh / CHARGER_POWER_KW) * 60
+  // Minutes remaining = balance / price_per_kwh / charger_power_kw * 60
+  const minutesRemaining = balance !== null ? Math.max(0, (balance / 0.15 / CHARGER_POWER_KW) * 60) : 0
 
   async function redeemVoucher() {
     if (!voucherCode.trim() || redeeming) return
@@ -312,11 +367,11 @@ function WalletContent() {
         body: JSON.stringify({ code: voucherCode }),
       })
       const d = await res.json()
-      if (!res.ok) { setToast({ msg: d.error || 'CÃ³digo invÃ¡lido', type: 'error' }); return }
-      setToast({ msg: `+$${d.amount.toFixed(2)} agregados a tu wallet ð`, type: 'success' })
+      if (!res.ok) { setToast({ msg: d.error || 'Código inválido', type: 'error' }); return }
+      setToast({ msg: `+$${d.amount.toFixed(2)} agregados a tu wallet 🎉`, type: 'success' })
       setVoucherCode('')
       loadData()
-    } catch { setToast({ msg: 'Error de conexiÃ³n', type: 'error' }) }
+    } catch { setToast({ msg: 'Error de conexión', type: 'error' }) }
     finally { setRedeeming(false) }
   }
 
@@ -329,7 +384,7 @@ function WalletContent() {
           <div className="bg-gray-900 w-full max-w-md rounded-2xl p-5 border border-gray-700">
             <div className="flex items-center justify-between mb-3">
               <h2 className="text-white font-bold">Paga ${pendingPayment.amount.toFixed(2)}</h2>
-              <button onClick={closePaymentModal} className="text-gray-400 hover:text-white text-xl">â</button>
+              <button onClick={closePaymentModal} className="text-gray-400 hover:text-white text-xl">✕</button>
             </div>
             {pendingPayment.qrCode && (
               <div className="bg-white rounded-xl p-3 flex justify-center mb-4">
@@ -344,12 +399,12 @@ function WalletContent() {
             )}
             {pendingPayment.numericCode && (
               <p className="text-center text-gray-300 text-sm mb-3">
-                CÃ³digo: <span className="font-mono text-white text-lg">{pendingPayment.numericCode}</span>
+                Código: <span className="font-mono text-white text-lg">{pendingPayment.numericCode}</span>
               </p>
             )}
             <div className="flex items-center justify-center gap-2 text-sm text-gray-400 mb-4">
               {waitingPayment && <div className="h-4 w-4 border-2 border-green-400 border-t-transparent rounded-full animate-spin" />}
-              {waitingPayment ? 'Esperando confirmaciÃ³n de pagoâ¦' : 'Si ya pagaste, vuelve a consultar'}
+              {waitingPayment ? 'Esperando confirmación de pago…' : 'Si ya pagaste, vuelve a consultar'}
             </div>
             <div className="flex gap-2">
               <button onClick={closePaymentModal} className="flex-1 py-3 rounded-xl border border-gray-700 text-gray-300">Cancelar</button>
@@ -361,58 +416,92 @@ function WalletContent() {
                   pollPayment(pendingPayment.paymentId, token)
                 }}
                 className="flex-1 py-3 rounded-xl bg-green-600 text-white font-semibold disabled:opacity-40">
-                {waitingPayment ? 'Consultandoâ¦' : 'Ya paguÃ©'}
+                {waitingPayment ? 'Consultando…' : 'Ya pagué'}
               </button>
             </div>
           </div>
         </div>
       )}
 
-      {/* Balance header */}
+      {/* Balance header - shows minutes as primary, dollars as secondary */}
       <div className="relative overflow-hidden px-4 pt-10 pb-8">
         <div className="absolute inset-0 bg-gradient-to-br from-green-700/40 via-green-800/20 to-transparent" />
         <div className="relative text-center">
-          <p className="text-green-400/80 text-sm font-medium uppercase tracking-widest mb-2">Saldo disponible</p>
+          <p className="text-green-400/80 text-sm font-medium uppercase tracking-widest mb-2">Tiempo disponible</p>
           {loading
-            ? <div className="h-14 w-32 bg-gray-700/50 rounded-xl animate-pulse mx-auto" />
-            : <p className="text-6xl font-bold text-white tracking-tight">
-                <span className="text-3xl text-green-400 align-top mt-2 inline-block mr-1">$</span>
-                {balance?.toFixed(2)}
-              </p>
+            ? <div className="h-14 w-40 bg-gray-700/50 rounded-xl animate-pulse mx-auto" />
+            : (
+              <div>
+                <p className="text-7xl font-bold text-white tracking-tight tabular-nums">
+                  {balance !== null && balance > 0 ? Math.floor(minutesRemaining) : '0'}
+                  <span className="text-3xl text-green-400 ml-2 font-semibold">min</span>
+                </p>
+                {balance !== null && (
+                  <p className="text-gray-400 text-sm mt-2">Saldo: <span className="text-white font-semibold">${balance.toFixed(2)}</span></p>
+                )}
+              </div>
+            )
           }
           {!loading && balance !== null && (
             <div className="mt-4 inline-flex items-center gap-3 bg-gray-800/60 border border-gray-700/50 rounded-2xl px-5 py-3">
               <div className="text-center">
-                <p className="text-xs text-gray-500 uppercase tracking-wide mb-0.5">Tiempo de carga</p>
-                <p className="text-green-400 font-bold text-lg">
-                  {balance > 0 ? formatChargingTime(availableMinutes) : 'â'}
+                <p className="text-xs text-gray-500 uppercase tracking-wide mb-0.5">Energía</p>
+                <p className="text-blue-400 font-bold text-lg">
+                  {balance > 0 ? availableKwh.toFixed(1) + ' kWh' : '—'}
                 </p>
                 <p className="text-gray-600 text-xs">a {CHARGER_POWER_KW} kW</p>
               </div>
               <div className="w-px h-10 bg-gray-700" />
               <div className="text-center">
-                <p className="text-xs text-gray-500 uppercase tracking-wide mb-0.5">EnergÃ­a</p>
-                <p className="text-blue-400 font-bold text-lg">
-                  {balance > 0 ? availableKwh.toFixed(1) + ' kWh' : 'â'}
-                </p>
-                <p className="text-gray-600 text-xs">${pricePerKwh.toFixed(2)}/kWh</p>
+                <p className="text-xs text-gray-500 uppercase tracking-wide mb-0.5">Tarifa</p>
+                <p className="text-purple-400 font-bold text-lg">${pricePerKwh.toFixed(2)}</p>
+                <p className="text-gray-600 text-xs">por kWh</p>
               </div>
             </div>
           )}
         </div>
       </div>
 
+      {/* Active session banner */}
+      {activeSession && (
+        <div className="mx-4 mb-5 bg-green-900/30 border border-green-500/40 rounded-2xl p-4">
+          <div className="flex items-center gap-3">
+            <div className="relative flex-shrink-0">
+              <div className="w-3 h-3 rounded-full bg-green-400 animate-pulse" />
+            </div>
+            <div className="flex-1 min-w-0">
+              <p className="text-green-300 font-semibold text-sm">⚡ Cargando ahora</p>
+              <p className="text-gray-400 text-xs truncate">{activeSession.charger_name || 'Cargador activo'}</p>
+            </div>
+            <div className="text-right flex-shrink-0">
+              <p className="text-white font-bold text-xl font-mono tabular-nums">{formatElapsed(sessionElapsed)}</p>
+              <p className="text-gray-500 text-xs">transcurrido</p>
+            </div>
+          </div>
+          <div className="mt-3 pt-3 border-t border-green-800/40">
+            <div className="flex justify-between text-xs text-gray-400">
+              <span>Costo actual:</span>
+              <span className="text-orange-400 font-semibold">${((sessionElapsed / 3600) * CHARGER_POWER_KW * pricePerKwh).toFixed(3)}</span>
+            </div>
+            <div className="mt-1 flex justify-between text-xs text-gray-400">
+              <span>Tiempo restante aprox.:</span>
+              <span className="text-green-400 font-semibold">{balance !== null && balance > 0 ? formatChargingTime(minutesRemaining) : '—'}</span>
+            </div>
+          </div>
+        </div>
+      )}
+
       {/* Payment method selector */}
       <div className="px-4 mb-5">
-        <p className="text-xs font-semibold text-gray-400 uppercase tracking-wide mb-3">MÃ©todo de recarga</p>
+        <p className="text-xs font-semibold text-gray-400 uppercase tracking-wide mb-3">Método de recarga</p>
         <div className="flex gap-2 bg-gray-800/50 p-1 rounded-xl border border-gray-700">
           <button onClick={() => { setPaymentMethod('deuna'); resetTransfer() }}
             className={`flex-1 py-2.5 rounded-lg text-sm font-semibold transition-all flex items-center justify-center gap-2 ${paymentMethod === 'deuna' ? 'bg-green-600 text-white shadow' : 'text-gray-400 hover:text-white'}`}>
-            <span>ð¸</span> Deuna
+            <span>💸</span> Deuna
           </button>
           <button onClick={() => { setPaymentMethod('transfer'); resetTransfer() }}
             className={`flex-1 py-2.5 rounded-lg text-sm font-semibold transition-all flex items-center justify-center gap-2 ${paymentMethod === 'transfer' ? 'bg-blue-600 text-white shadow' : 'text-gray-400 hover:text-white'}`}>
-            <span>ð¦</span> Transferencia
+            <span>🏦</span> Transferencia
           </button>
         </div>
       </div>
@@ -468,15 +557,15 @@ function WalletContent() {
               <p className="text-xs font-semibold text-gray-400 uppercase tracking-wide mb-3">Datos para la transferencia</p>
               <div className="bg-gray-800/50 rounded-2xl border border-gray-700 overflow-hidden mb-4">
                 <div className="bg-blue-600/20 border-b border-gray-700 px-4 py-3 flex items-center gap-2">
-                  <span className="text-blue-400 text-lg">ð¦</span>
+                  <span className="text-blue-400 text-lg">🏦</span>
                   <span className="text-white font-semibold text-sm">{BANK_INFO.bank}</span>
                   <span className="ml-auto text-xs text-gray-400 bg-gray-700 px-2 py-0.5 rounded-full">{BANK_INFO.type}</span>
                 </div>
                 <div className="divide-y divide-gray-700/50">
                   {[
                     { label: 'Titular', value: BANK_INFO.name },
-                    { label: 'NÂº de cuenta', value: BANK_INFO.account },
-                    { label: 'CÃ©dula', value: BANK_INFO.id },
+                    { label: 'Nº de cuenta', value: BANK_INFO.account },
+                    { label: 'Cédula', value: BANK_INFO.id },
                     { label: 'Email', value: BANK_INFO.email },
                   ].map(({ label, value }) => (
                     <div key={label} className="flex items-center justify-between px-4 py-3">
@@ -498,11 +587,11 @@ function WalletContent() {
                 </div>
               </div>
               <p className="text-gray-500 text-xs text-center mb-4">
-                Realiza la transferencia y luego sube el comprobante para acreditar tu saldo automÃ¡ticamente
+                Realiza la transferencia y luego sube el comprobante para acreditar tu saldo automáticamente
               </p>
               <button onClick={() => setTransferStep('form')}
                 className="w-full py-3.5 bg-blue-600 hover:bg-blue-500 active:scale-[0.98] text-white font-semibold rounded-xl transition-all text-sm">
-                Ya transferÃ­, subir comprobante
+                Ya transferí, subir comprobante
               </button>
             </div>
           )}
@@ -517,12 +606,11 @@ function WalletContent() {
               </button>
               <p className="text-xs font-semibold text-gray-400 uppercase tracking-wide mb-4">Subir comprobante</p>
 
-              {/* Estado: esperando archivo */}
               {!transferFile && !ocrLoading && (
                 <div>
                   {ocrError && (
                     <div className="bg-red-900/20 border border-red-500/30 rounded-xl px-4 py-3 mb-4 flex items-start gap-2">
-                      <span className="text-red-400 text-lg flex-shrink-0">â ï¸</span>
+                      <span className="text-red-400 text-lg flex-shrink-0">⚠️</span>
                       <p className="text-red-300 text-sm">{ocrError}</p>
                     </div>
                   )}
@@ -537,31 +625,29 @@ function WalletContent() {
                         <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={1.5} d="M4 16l4.586-4.586a2 2 0 012.828 0L16 16m-2-2l1.586-1.586a2 2 0 012.828 0L20 14m-6-6h.01M6 20h12a2 2 0 002-2V6a2 2 0 00-2-2H6a2 2 0 00-2 2v12a2 2 0 002 2z" />
                       </svg>
                       <p className="text-white text-sm font-medium mb-1">Toca para subir captura</p>
-                      <p className="text-gray-500 text-xs">JPG, PNG o PDF Â· La IA extrae los datos automÃ¡ticamente</p>
+                      <p className="text-gray-500 text-xs">JPG, PNG o PDF · La IA extrae los datos automáticamente</p>
                     </div>
                   </label>
                 </div>
               )}
 
-              {/* Estado: analizando */}
               {ocrLoading && (
                 <div className="text-center py-10">
                   <div className="relative mx-auto w-14 h-14 mb-4">
                     <div className="absolute inset-0 rounded-full border-2 border-blue-500/20" />
                     <div className="absolute inset-0 rounded-full border-2 border-blue-500 border-t-transparent animate-spin" />
-                    <div className="absolute inset-0 flex items-center justify-center text-xl">ð¦</div>
+                    <div className="absolute inset-0 flex items-center justify-center text-xl">🏦</div>
                   </div>
                   <p className="text-white font-medium text-sm">Analizando comprobante...</p>
-                  <p className="text-gray-500 text-xs mt-1">La IA estÃ¡ leyendo los datos</p>
+                  <p className="text-gray-500 text-xs mt-1">La IA está leyendo los datos</p>
                 </div>
               )}
 
-              {/* Estado: OCR exitoso â mostrar datos y confirmar */}
               {ocrResult && transferFile && !ocrLoading && (
                 <div>
                   <div className="bg-blue-900/20 border border-blue-500/30 rounded-2xl p-4 mb-4">
                     <div className="flex items-center gap-2 mb-3">
-                      <span className="text-blue-400 text-lg">â</span>
+                      <span className="text-blue-400 text-lg">✅</span>
                       <p className="text-white font-semibold text-sm">Comprobante detectado</p>
                     </div>
                     <div className="space-y-2">
@@ -599,7 +685,7 @@ function WalletContent() {
                   )}
 
                   <p className="text-gray-600 text-xs text-center mb-3">
-                    La imagen serÃ¡ verificada por IA. El saldo se acreditarÃ¡ en segundos si es vÃ¡lida.
+                    La imagen será verificada por IA. El saldo se acreditará en segundos si es válida.
                   </p>
 
                   <button onClick={handleTransferSubmit} disabled={transferLoading}
@@ -619,10 +705,10 @@ function WalletContent() {
 
           {transferStep === 'success' && (
             <div className="text-center py-8">
-              <div className="text-5xl mb-4">â</div>
-              <p className="text-white font-bold text-lg mb-2">Â¡Comprobante enviado!</p>
+              <div className="text-5xl mb-4">✅</div>
+              <p className="text-white font-bold text-lg mb-2">¡Comprobante enviado!</p>
               <p className="text-gray-400 text-sm mb-6">
-                Si fue aprobado automÃ¡ticamente, tu saldo ya fue actualizado. Si requiere revisiÃ³n manual, lo procesaremos pronto.
+                Si fue aprobado automáticamente, tu saldo ya fue actualizado. Si requiere revisión manual, lo procesaremos pronto.
               </p>
               <button onClick={() => { resetTransfer(); loadData() }}
                 className="px-6 py-3 bg-gray-700 hover:bg-gray-600 text-white rounded-xl font-medium text-sm">
@@ -635,7 +721,7 @@ function WalletContent() {
 
       {/* Voucher */}
       <div className="px-4 mb-6">
-        <p className="text-xs font-semibold text-gray-400 uppercase tracking-wide mb-3">Canjear cÃ³digo</p>
+        <p className="text-xs font-semibold text-gray-400 uppercase tracking-wide mb-3">Canjear código</p>
         <div className="flex gap-2">
           <input type="text" placeholder="Ej: BIENVENIDA"
             value={voucherCode}
@@ -658,8 +744,8 @@ function WalletContent() {
           : transactions.length === 0
           ? (
             <div className="bg-gray-900 rounded-xl p-8 text-center">
-              <p className="text-3xl mb-2">ð¸</p>
-              <p className="text-gray-500 text-sm">Sin movimientos aÃºn</p>
+              <p className="text-3xl mb-2">💸</p>
+              <p className="text-gray-500 text-sm">Sin movimientos aún</p>
             </div>
           )
           : (
@@ -668,7 +754,7 @@ function WalletContent() {
                 <div key={t.id} className="flex items-center gap-3 px-4 py-3">
                   <span className="text-xl w-8 text-center flex-shrink-0">{txIcon(t.type, t.amount)}</span>
                   <div className="flex-1 min-w-0">
-                    <p className="text-white text-sm truncate">{t.description || (t.amount > 0 ? 'Recarga' : 'Carga elÃ©ctrica')}</p>
+                    <p className="text-white text-sm truncate">{t.description || (t.amount > 0 ? 'Recarga' : 'Carga eléctrica')}</p>
                     <p className="text-gray-500 text-xs">{formatDate(t.created_at)}</p>
                   </div>
                   <div className="text-right flex-shrink-0">
