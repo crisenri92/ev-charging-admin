@@ -2,6 +2,8 @@
 // Analyzes a payment receipt image using Claude Vision API
 // to determine if it is a legitimate bank transfer receipt.
 
+import { checkReceiptDate } from './ecuador-business-days'
+
 export interface ReceiptAnalysis {
   is_valid: boolean
   confidence: number          // 0.0 - 1.0
@@ -9,6 +11,10 @@ export interface ReceiptAnalysis {
   status_is_completed: boolean
   signs_of_tampering: boolean
   bank_detected: string | null
+  date_detected: string | null       // YYYY-MM-DD impresa en el comprobante
+  reference_detected: string | null  // N.º de comprobante / referencia
+  amount_matches: boolean
+  date_ok: boolean
   reason: string
   auto_decision: 'approved' | 'rejected' | 'pending'
 }
@@ -26,6 +32,10 @@ async function imageUrlToBase64(url: string): Promise<{ data: string; mediaType:
   const contentType = res.headers.get('content-type') || 'image/jpeg'
   const mediaType = contentType.split(';')[0].trim()
   return { data: base64, mediaType }
+}
+
+function normalizeImageType(t: string): string {
+  return ['image/jpeg', 'image/png', 'image/gif', 'image/webp'].includes(t) ? t : 'image/jpeg'
 }
 
 /**
@@ -48,7 +58,7 @@ export async function analyzeReceipt(receiptUrl: string, expectedAmount?: number
     ? `El usuario afirma que transfirió $${expectedAmount.toFixed(2)} USD. Verifica si el monto en el comprobante coincide.`
     : 'No se especificó monto esperado. Extrae el monto que aparezca en el comprobante.'
 
-  const prompt = `Eres un sistema experto en verificación de comprobantes de transferencia bancaria para México y América Latina.
+  const prompt = `Eres un sistema experto en verificación de comprobantes de transferencia bancaria de Ecuador (Banco Pichincha, Guayaquil, Produbanco, Pacífico, Bolivariano, Internacional, cooperativas, etc.).
 
 Analiza esta imagen de comprobante y determina si es legítima.
 
@@ -60,6 +70,8 @@ Busca:
 3. Estado de la operación: debe decir "exitosa", "completada", "aplicada" o equivalente — NO "pendiente" o "rechazada"
 4. Coherencia interna: el monto en números debe coincidir con el monto en letras si aparece
 
+IMPORTANTE sobre la fecha: los bancos de Ecuador fechan las transferencias hechas en fin de semana o feriado con el SIGUIENTE día hábil, así que la fecha puede parecer posterior al pago. NO uses la fecha como motivo para invalidar el comprobante ni para bajar confidence. Solo extráela; el sistema la valida aparte.
+
 Responde ÚNICAMENTE con este JSON exacto (sin markdown, sin explicación adicional):
 {
   "is_valid": true,
@@ -67,9 +79,14 @@ Responde ÚNICAMENTE con este JSON exacto (sin markdown, sin explicación adicio
   "amount_detected": 150.00,
   "status_is_completed": true,
   "signs_of_tampering": false,
-  "bank_detected": "BBVA",
-  "reason": "Comprobante BBVA con folio válido, monto claro, estado exitoso, sin señales de edición"
+  "bank_detected": "Banco Pichincha",
+  "date_detected": "2026-12-07",
+  "reference_detected": "125210986",
+  "reason": "Comprobante Banco Pichincha con número válido, monto claro, estado exitoso, sin señales de edición"
 }
+
+date_detected: fecha impresa en formato YYYY-MM-DD, o null si no aparece.
+reference_detected: número de comprobante/referencia/documento tal como aparece, o null.
 
 Si la imagen NO es un comprobante bancario (es una foto, texto, otra cosa), responde con is_valid: false y confidence: 0.99.
 Si hay CUALQUIER duda, baja el confidence y explícalo en reason.`
@@ -88,10 +105,9 @@ Si hay CUALQUIER duda, baja el confidence y explícalo en reason.`
         {
           role: 'user',
           content: [
-            {
-              type: 'image',
-              source: { type: 'base64', media_type: mediaType, data: imageData },
-            },
+            mediaType === 'application/pdf'
+              ? { type: 'document', source: { type: 'base64', media_type: 'application/pdf', data: imageData } }
+              : { type: 'image', source: { type: 'base64', media_type: normalizeImageType(mediaType), data: imageData } },
             { type: 'text', text: prompt },
           ],
         },
@@ -107,7 +123,7 @@ Si hay CUALQUIER duda, baja el confidence y explícalo en reason.`
   const result = await response.json()
   const text = result.content?.[0]?.text ?? ''
 
-  let parsed: Omit<ReceiptAnalysis, 'auto_decision'>
+  let parsed: Omit<ReceiptAnalysis, 'auto_decision' | 'amount_matches' | 'date_ok'>
   try {
     // Strip any accidental markdown fences
     const clean = text.replace(/```json?/g, '').replace(/```/g, '').trim()
@@ -116,15 +132,29 @@ Si hay CUALQUIER duda, baja el confidence y explícalo en reason.`
     throw new Error(`Respuesta inesperada del análisis: ${text.slice(0, 200)}`)
   }
 
+  // El monto acreditado debe coincidir con el detectado (al centavo)
+  const amount_matches = expectedAmount == null
+    ? true
+    : parsed.amount_detected != null && Math.abs(Number(parsed.amount_detected) - expectedAmount) < 0.01
+
+  // Fecha con tolerancia de días hábiles/feriados de Ecuador. Nunca causa rechazo.
+  const dateCheck = checkReceiptDate(parsed.date_detected)
+  const date_ok = dateCheck.ok
+
   // Determine automatic decision
   let auto_decision: ReceiptAnalysis['auto_decision']
   if (!parsed.is_valid || parsed.signs_of_tampering) {
     auto_decision = 'rejected'
-  } else if (parsed.confidence >= 0.85 && parsed.status_is_completed) {
+  } else if (parsed.confidence >= 0.85 && parsed.status_is_completed && amount_matches && date_ok) {
     auto_decision = 'approved'
   } else {
     auto_decision = 'pending'
   }
 
-  return { ...parsed, auto_decision }
+  const extra: string[] = []
+  if (!amount_matches) extra.push(`Monto detectado ${parsed.amount_detected ?? 'N/A'} no coincide con ${expectedAmount}`)
+  if (!date_ok) extra.push(dateCheck.reason)
+  const reason = extra.length ? `${parsed.reason} | Revisión manual: ${extra.join('; ')}` : parsed.reason
+
+  return { ...parsed, reason, amount_matches, date_ok, auto_decision }
 }
