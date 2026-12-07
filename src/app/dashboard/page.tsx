@@ -234,7 +234,7 @@ export default function DashboardPage() {
       {mapChargers.length > 0 && (
         <div className="rounded-2xl border border-gray-700/50 bg-gray-900/50 p-6">
           <h2 className="mb-4 text-sm font-semibold uppercase tracking-wider text-gray-400">Mapa de cargadores en vivo</h2>
-          <ChargerMap chargers={mapChargers} />
+          <ChargerMap chargers={mapChargers} height="320px" />
         </div>
       )}
 
