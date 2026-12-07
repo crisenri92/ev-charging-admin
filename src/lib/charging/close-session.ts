@@ -63,7 +63,10 @@ export async function closeAndBillSession(
   const measured = energyFromMeters(meterStart, opts.meterStop)
   let energyKwh = measured ?? 0
   let energyEstimated = false
-  if (measured == null && opts.estimateIfNoMeter) {
+  // Solo se estima si el cargador confirmó el inicio (StartTransaction guarda charging_started_at /
+  // meter_start). Si nunca arrancó, no se cobra nada.
+  const chargerStarted = !!session.charging_started_at || (session.meter_start ?? 0) > 0
+  if (measured == null && opts.estimateIfNoMeter && chargerStarted) {
     energyKwh = parseFloat(((durationSeconds / 3600) * CHARGER_POWER_KW).toFixed(3))
     energyEstimated = true
   }
