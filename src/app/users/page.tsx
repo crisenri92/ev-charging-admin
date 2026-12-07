@@ -6,6 +6,9 @@ interface User {
   email: string
   balance: number
   currency: string
+  paid_usd: number
+  credited_kwh: number
+  consumed_kwh: number
   role: string
   created_at: string
   last_sign_in_at: string | null
@@ -164,7 +167,10 @@ export default function UsersPage() {
               <thead>
                 <tr className="text-gray-500 border-b border-gray-800 text-xs uppercase">
                   <th className="text-left px-4 py-3">Email</th>
-                  <th className="text-left px-4 py-3">Saldo</th>
+                  <th className="text-right px-4 py-3" title="Total pagado en recargas (USD)">Pagado</th>
+                  <th className="text-right px-4 py-3" title="kWh acreditados (recargas, transferencias, vouchers, ajustes)">Recargado</th>
+                  <th className="text-right px-4 py-3" title="kWh entregados en sesiones completadas">Consumido</th>
+                  <th className="text-right px-4 py-3" title="Saldo de energía disponible">Restante</th>
                   <th className="text-left px-4 py-3">Rol</th>
                   <th className="text-left px-4 py-3">Registro</th>
                   <th className="text-left px-4 py-3">Acciones</th>
@@ -181,9 +187,10 @@ export default function UsersPage() {
                         <span className="text-white text-xs">{u.email}</span>
                       </div>
                     </td>
-                    <td className="px-4 py-3 text-green-400 font-medium">
-                      {Number(u.balance).toFixed(1)} kWh
-                    </td>
+                    <td className="px-4 py-3 text-right text-gray-300 tabular-nums">${Number(u.paid_usd).toFixed(2)}</td>
+                    <td className="px-4 py-3 text-right text-blue-400 tabular-nums">{Number(u.credited_kwh).toFixed(1)} kWh</td>
+                    <td className="px-4 py-3 text-right text-orange-400 tabular-nums">{Number(u.consumed_kwh).toFixed(1)} kWh</td>
+                    <td className="px-4 py-3 text-right text-green-400 font-medium tabular-nums">{Number(u.balance).toFixed(1)} kWh</td>
                     <td className="px-4 py-3">
                       <span className={`text-xs px-2 py-1 rounded-full ${u.role === 'admin' ? 'bg-purple-500/20 text-purple-400' : 'bg-gray-500/20 text-gray-400'}`}>
                         {u.role}
@@ -219,8 +226,13 @@ export default function UsersPage() {
                     <p className="text-gray-500 text-xs">{u.created_at ? new Date(u.created_at).toLocaleDateString('es-MX') : '-'}</p>
                   </div>
                 </div>
-                <div className="flex items-center justify-between mb-3">
-                  <span className="text-green-400 font-semibold text-sm">{Number(u.balance).toFixed(1)} kWh</span>
+                <div className="grid grid-cols-4 gap-2 mb-3 text-center">
+                  <div><p className="text-[10px] text-gray-500 uppercase">Pagado</p><p className="text-gray-300 text-xs tabular-nums">${Number(u.paid_usd).toFixed(2)}</p></div>
+                  <div><p className="text-[10px] text-gray-500 uppercase">Recargado</p><p className="text-blue-400 text-xs tabular-nums">{Number(u.credited_kwh).toFixed(1)}</p></div>
+                  <div><p className="text-[10px] text-gray-500 uppercase">Consumido</p><p className="text-orange-400 text-xs tabular-nums">{Number(u.consumed_kwh).toFixed(1)}</p></div>
+                  <div><p className="text-[10px] text-gray-500 uppercase">Restante</p><p className="text-green-400 text-xs font-semibold tabular-nums">{Number(u.balance).toFixed(1)}</p></div>
+                </div>
+                <div className="flex items-center justify-end mb-3">
                   <span className={`text-xs px-2 py-1 rounded-full ${u.role === 'admin' ? 'bg-purple-500/20 text-purple-400' : 'bg-gray-500/20 text-gray-400'}`}>
                     {u.role}
                   </span>
