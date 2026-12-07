@@ -1,7 +1,9 @@
 import { NextRequest, NextResponse } from 'next/server'
+import * as Sentry from '@sentry/nextjs'
 import { supabaseAdmin } from '@/lib/supabase'
 import { createClient } from '@supabase/supabase-js'
 import { analyzeReceipt } from '@/lib/analyze-receipt'
+import { normalizeReference } from '@/lib/ecuador-business-days'
 
 export const runtime = 'nodejs'
 
@@ -34,6 +36,20 @@ export async function POST(req: NextRequest) {
 
   const db = supabaseAdmin()
 
+  // Un número de comprobante solo puede usarse una vez (pendiente o aprobado)
+  const refNorm = normalizeReference(reference_number)
+  if (refNorm) {
+    const { data: dup } = await db
+      .from('transfer_requests')
+      .select('id')
+      .eq('reference_number', refNorm)
+      .in('status', ['pending', 'approved'])
+      .limit(1)
+    if (dup && dup.length > 0) {
+      return NextResponse.json({ error: 'Este comprobante ya fue registrado anteriormente.' }, { status: 409 })
+    }
+  }
+
   // Create the transfer request as pending initially
   const { data: tr, error: insertErr } = await db
     .from('transfer_requests')
@@ -41,7 +57,7 @@ export async function POST(req: NextRequest) {
       user_id: user.id,
       amount,
       currency: 'USD',
-      reference_number: reference_number || null,
+      reference_number: refNorm ?? (reference_number || null),
       receipt_url: receipt_url || null,
       status: 'pending',
     })
@@ -59,6 +75,23 @@ export async function POST(req: NextRequest) {
     try {
       analysis = await analyzeReceipt(receipt_url, amount)
       console.log(`[TransferRequest] Análisis IA: ${analysis.auto_decision} (confidence: ${analysis.confidence})`)
+
+      // Si la IA detecta un número de comprobante que ya existe en otra solicitud, no se acredita
+      const detectedRef = normalizeReference(analysis.reference_detected)
+      if (detectedRef && detectedRef !== refNorm) {
+        const { data: dup2 } = await db
+          .from('transfer_requests')
+          .select('id')
+          .eq('reference_number', detectedRef)
+          .in('status', ['pending', 'approved'])
+          .neq('id', tr.id)
+          .limit(1)
+        if (dup2 && dup2.length > 0) {
+          analysis = { ...analysis, auto_decision: 'rejected', reason: `Comprobante duplicado (ref ${detectedRef} ya registrada)` }
+        } else if (!refNorm) {
+          await db.from('transfer_requests').update({ reference_number: detectedRef }).eq('id', tr.id)
+        }
+      }
 
       // Apply automatic decision
       if (analysis.auto_decision === 'approved') {
@@ -79,7 +112,7 @@ export async function POST(req: NextRequest) {
         await db.from('balance_transactions').insert({
           user_id: user.id,
           amount,
-          type: 'transfer',
+          type: 'recharge',
           description: `Transferencia aprobada automáticamente — banco: ${analysis.bank_detected || 'N/A'}`,
           balance_before: balanceBefore,
           balance_after: balanceAfter,
@@ -109,6 +142,7 @@ export async function POST(req: NextRequest) {
     } catch (analysisErr: any) {
       // If analysis fails, keep request as pending for manual review
       console.error('[TransferRequest] Error en análisis IA:', analysisErr.message)
+      Sentry.captureException(analysisErr, { tags: { feature: 'transfer-receipt' } })
     }
   }
 

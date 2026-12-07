@@ -1,5 +1,6 @@
 import { NextRequest, NextResponse } from 'next/server'
 import { createClient } from '@supabase/supabase-js'
+import * as Sentry from '@sentry/nextjs'
 
 export const runtime = 'nodejs'
 
@@ -47,6 +48,7 @@ export async function POST(req: NextRequest) {
   const buffer = await image.arrayBuffer()
   const base64 = Buffer.from(buffer).toString('base64')
   const rawType = image.type || 'image/jpeg'
+  const isPdf = rawType === 'application/pdf'
   const mediaType = (['image/jpeg', 'image/png', 'image/gif', 'image/webp'].includes(rawType)
     ? rawType
     : 'image/jpeg') as 'image/jpeg' | 'image/png' | 'image/gif' | 'image/webp'
@@ -78,10 +80,9 @@ Reglas:
       messages: [{
         role: 'user',
         content: [
-          {
-            type: 'image',
-            source: { type: 'base64', media_type: mediaType, data: base64 },
-          },
+          isPdf
+            ? { type: 'document', source: { type: 'base64', media_type: 'application/pdf', data: base64 } }
+            : { type: 'image', source: { type: 'base64', media_type: mediaType, data: base64 } },
           { type: 'text', text: prompt },
         ],
       }],
@@ -91,6 +92,11 @@ Reglas:
   if (!response.ok) {
     const err = await response.text()
     console.error('[OCR] Claude API error:', response.status, err)
+    Sentry.captureMessage(`[OCR] Claude API error ${response.status}`, {
+      level: response.status === 401 ? 'fatal' : 'error',
+      tags: { feature: 'transfer-receipt', status: String(response.status) },
+      extra: { body: err.slice(0, 500) },
+    })
     return NextResponse.json({ error: 'OCR processing failed' }, { status: 500 })
   }
 
@@ -103,6 +109,7 @@ Reglas:
     return NextResponse.json({ success: true, data })
   } catch {
     console.error('[OCR] Failed to parse response:', text.slice(0, 200))
+    Sentry.captureMessage('[OCR] Failed to parse response', { level: 'warning', extra: { text: text.slice(0, 200) } })
     return NextResponse.json({ error: 'Failed to parse OCR result' }, { status: 500 })
   }
 }

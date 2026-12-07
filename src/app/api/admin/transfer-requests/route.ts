@@ -107,7 +107,7 @@ export async function PATCH(req: NextRequest) {
       await supabase.from('balance_transactions').insert({
         user_id: userId,
         amount,
-        type: 'transfer',
+        type: 'recharge',
         description: `Transferencia aprobada — ref: ${tr.reference_number || tr.id}`,
         balance_before: balanceBefore,
         balance_after: balanceAfter,
