@@ -7,6 +7,7 @@ interface User {
   balance: number
   currency: string
   paid_usd: number
+  bonus_usd: number
   credited_kwh: number
   consumed_kwh: number
   role: string
@@ -164,7 +165,7 @@ export default function UsersPage() {
           {/* Totales generales */}
           <div className="grid grid-cols-2 md:grid-cols-4 gap-3 mb-6">
             {[
-              { label: 'Total pagado', value: `$${users.reduce((s, u) => s + Number(u.paid_usd || 0), 0).toFixed(2)}`, color: 'text-gray-200' },
+              { label: 'Total pagado', value: `$${users.reduce((s, u) => s + Number(u.paid_usd || 0), 0).toFixed(2)}`, color: 'text-gray-200', sub: `+$${users.reduce((s, u) => s + Number(u.bonus_usd || 0), 0).toFixed(2)} en cortesías` },
               { label: 'kWh recargados', value: `${users.reduce((s, u) => s + Number(u.credited_kwh || 0), 0).toFixed(1)} kWh`, color: 'text-blue-400' },
               { label: 'kWh consumidos', value: `${users.reduce((s, u) => s + Number(u.consumed_kwh || 0), 0).toFixed(1)} kWh`, color: 'text-orange-400' },
               { label: 'kWh restantes', value: `${users.reduce((s, u) => s + Number(u.balance || 0), 0).toFixed(1)} kWh`, color: 'text-green-400' },
@@ -172,6 +173,7 @@ export default function UsersPage() {
               <div key={t.label} className="rounded-xl border border-gray-800 bg-gray-900 p-4">
                 <p className="text-[10px] md:text-xs text-gray-500 uppercase">{t.label}</p>
                 <p className={`text-lg md:text-xl font-semibold tabular-nums ${t.color}`}>{t.value}</p>
+                {'sub' in t && t.sub && <p className="text-[10px] text-gray-500 mt-0.5">{t.sub}</p>}
               </div>
             ))}
           </div>
@@ -202,7 +204,7 @@ export default function UsersPage() {
                         <span className="text-white text-xs">{u.email}</span>
                       </div>
                     </td>
-                    <td className="px-4 py-3 text-right text-gray-300 tabular-nums">${Number(u.paid_usd).toFixed(2)}</td>
+                    <td className="px-4 py-3 text-right text-gray-300 tabular-nums">${Number(u.paid_usd).toFixed(2)}{Number(u.bonus_usd) > 0 && <div className="text-[10px] text-gray-500" title="Ajustes manuales del admin y vouchers (no es dinero recibido)">+${Number(u.bonus_usd).toFixed(2)} cortesía</div>}</td>
                     <td className="px-4 py-3 text-right text-blue-400 tabular-nums">{Number(u.credited_kwh).toFixed(1)} kWh</td>
                     <td className="px-4 py-3 text-right text-orange-400 tabular-nums">{Number(u.consumed_kwh).toFixed(1)} kWh</td>
                     <td className="px-4 py-3 text-right text-green-400 font-medium tabular-nums">{Number(u.balance).toFixed(1)} kWh</td>
@@ -242,7 +244,7 @@ export default function UsersPage() {
                   </div>
                 </div>
                 <div className="grid grid-cols-4 gap-2 mb-3 text-center">
-                  <div><p className="text-[10px] text-gray-500 uppercase">Pagado</p><p className="text-gray-300 text-xs tabular-nums">${Number(u.paid_usd).toFixed(2)}</p></div>
+                  <div><p className="text-[10px] text-gray-500 uppercase">Pagado</p><p className="text-gray-300 text-xs tabular-nums">${Number(u.paid_usd).toFixed(2)}</p>{Number(u.bonus_usd) > 0 && <p className="text-[10px] text-gray-500">+${Number(u.bonus_usd).toFixed(2)} cort.</p>}</div>
                   <div><p className="text-[10px] text-gray-500 uppercase">Recargado</p><p className="text-blue-400 text-xs tabular-nums">{Number(u.credited_kwh).toFixed(1)}</p></div>
                   <div><p className="text-[10px] text-gray-500 uppercase">Consumido</p><p className="text-orange-400 text-xs tabular-nums">{Number(u.consumed_kwh).toFixed(1)}</p></div>
                   <div><p className="text-[10px] text-gray-500 uppercase">Restante</p><p className="text-green-400 text-xs font-semibold tabular-nums">{Number(u.balance).toFixed(1)}</p></div>
