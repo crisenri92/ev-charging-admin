@@ -1,4 +1,5 @@
 import { NextRequest, NextResponse } from 'next/server'
+import { creditPurchase } from '@/lib/charging/wallet'
 import Stripe from 'stripe'
 import { createClient } from '@supabase/supabase-js'
 
@@ -36,31 +37,18 @@ export async function POST(req: NextRequest) {
 
       const amount = parseFloat(meta.amount)
 
-      const { data: current } = await supabase
-        .from('user_balances').select('balance').eq('user_id', meta.userId).single()
-      const balanceBefore = parseFloat(current?.balance ?? '0')
-      const balanceAfter = parseFloat((balanceBefore + amount).toFixed(2))
-
-      const { error: e1 } = await supabase.from('user_balances').upsert(
-        { user_id: meta.userId, balance: balanceAfter, currency: 'USD', updated_at: new Date().toISOString() },
-        { onConflict: 'user_id' }
-      )
-      if (e1) {
-        console.error('[Webhook] Error actualizando balance:', e1.message)
+      try {
+        await creditPurchase(supabase, meta.userId, amount, {
+          type: 'recharge',
+          description: `Recarga vía Stripe — $${amount}`,
+          stripeSessionId: session.id,
+        })
+      } catch (e) {
+        console.error('[Webhook] Error actualizando balance:', e)
         return NextResponse.json({ error: 'DB error' }, { status: 500 })
       }
 
-      await supabase.from('balance_transactions').insert({
-        user_id: meta.userId,
-        amount,
-        type: 'recharge',
-        description: `Recarga vía Stripe — $${amount}`,
-        stripe_session_id: session.id,
-        balance_before: balanceBefore,
-        balance_after: balanceAfter,
-      })
-
-      console.log(`[Webhook] $${amount} acreditado a ${meta.userId} → saldo: $${balanceAfter}`)
+      console.log(`[Webhook] $${amount} acreditado como kWh a ${meta.userId}`)
     }
   }
 

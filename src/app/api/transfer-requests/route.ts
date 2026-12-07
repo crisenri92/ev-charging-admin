@@ -1,5 +1,6 @@
 import { NextRequest, NextResponse } from 'next/server'
 import * as Sentry from '@sentry/nextjs'
+import { creditPurchase } from '@/lib/charging/wallet'
 import { supabaseAdmin } from '@/lib/supabase'
 import { createClient } from '@supabase/supabase-js'
 import { analyzeReceipt } from '@/lib/analyze-receipt'
@@ -95,27 +96,10 @@ export async function POST(req: NextRequest) {
 
       // Apply automatic decision
       if (analysis.auto_decision === 'approved') {
-        // Credit the balance
-        const { data: current } = await db
-          .from('user_balances')
-          .select('balance')
-          .eq('user_id', user.id)
-          .single()
-
-        const balanceBefore = Number(current?.balance ?? 0)
-        const balanceAfter = parseFloat((balanceBefore + amount).toFixed(2))
-
-        await db.from('user_balances').upsert(
-          { user_id: user.id, balance: balanceAfter, currency: 'USD', updated_at: new Date().toISOString() },
-          { onConflict: 'user_id' }
-        )
-        await db.from('balance_transactions').insert({
-          user_id: user.id,
-          amount,
-          type: 'recharge',
+        // Acreditar energía
+        await creditPurchase(db, user.id, Number(amount), {
+          type: 'recharge', // CHECK de la BD solo admite recharge|charge_deduction|manual_adjustment|refund
           description: `Transferencia aprobada automáticamente — banco: ${analysis.bank_detected || 'N/A'}`,
-          balance_before: balanceBefore,
-          balance_after: balanceAfter,
         })
 
         await db

@@ -4,6 +4,7 @@
  */
 
 import { NextRequest, NextResponse } from 'next/server';
+import { creditPurchase } from '@/lib/charging/wallet';
 import { initializePaymentGateway, PaymentProvider, PaymentStatus, PaymentContext } from '@/lib/payments';
 import { getPaymentRepository } from '@/lib/database/payment-repository';
 import { createClient } from '@supabase/supabase-js';
@@ -87,35 +88,12 @@ export async function POST(req: NextRequest) {
       // RECARGA DE WALLET
       console.log('[Stripe Webhook] Processing wallet recharge');
       
-      const { data: balanceRow } = await supabase
-        .from('user_balances')
-        .select('balance')
-        .eq('user_id', payment.user_id)
-        .single();
-
-      const balanceBefore = parseFloat(balanceRow?.balance || '0');
-      const balanceAfter = parseFloat((balanceBefore + payment.amount).toFixed(2));
-
-      // Actualizar saldo
-      await supabase.from('user_balances').upsert({
-        user_id: payment.user_id,
-        balance: balanceAfter,
-        currency: 'USD',
-        updated_at: new Date().toISOString(),
-      }, { onConflict: 'user_id' });
-
-      // Registrar transacción
-      await supabase.from('balance_transactions').insert({
-        user_id: payment.user_id,
-        amount: payment.amount,
+      const res = await creditPurchase(supabase, payment.user_id, Number(payment.amount), {
         type: 'recharge',
         description: payment.description || `Recarga vía Stripe - $${payment.amount}`,
-        payment_gateway: 'stripe',
-        payment_id: payment.id,
-        balance_before: balanceBefore,
-        balance_after: balanceAfter,
-        stripe_session_id: webhookEvent.paymentId,
+        stripeSessionId: webhookEvent.paymentId,
       });
+      const balanceAfter = res.kwhAfter;
 
       console.log('[Stripe Webhook] ✅ Wallet recharged:', {
         userId: payment.user_id,

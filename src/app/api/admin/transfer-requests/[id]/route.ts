@@ -1,4 +1,5 @@
 import { NextRequest, NextResponse } from 'next/server'
+import { creditPurchase } from '@/lib/charging/wallet'
 import { supabaseAdmin } from '@/lib/supabase'
 
 export const runtime = 'nodejs'
@@ -33,40 +34,16 @@ export async function PATCH(
   }
 
   if (action === 'approve') {
-    // Leer balance actual
-    const { data: walletData } = await db
-      .from('user_balances')
-      .select('balance')
-      .eq('user_id', request.user_id)
-      .single()
-
-    const balanceBefore = walletData?.balance || 0
-    const balanceAfter = balanceBefore + request.amount
-
-    // Actualizar balance
-    const { error: balanceError } = await db
-      .from('user_balances')
-      .upsert({
-        user_id: request.user_id,
-        balance: balanceAfter,
-        currency: 'USD',
-        updated_at: new Date().toISOString()
-      }, { onConflict: 'user_id' })
-
-    if (balanceError) {
-      console.error('[TransferApprove] Balance update error:', balanceError)
+    let credited: Awaited<ReturnType<typeof creditPurchase>>
+    try {
+      credited = await creditPurchase(db, request.user_id, Number(request.amount), {
+        type: 'recharge', // CHECK de la BD solo admite recharge|charge_deduction|manual_adjustment|refund
+        description: `Transferencia bancaria aprobada - Ref: ${request.reference_number || id}`,
+      })
+    } catch (e) {
+      console.error('[TransferApprove] Balance update error:', e)
       return NextResponse.json({ error: 'Failed to update balance' }, { status: 500 })
     }
-
-    // Registrar transacción
-    await db.from('balance_transactions').insert({
-      user_id: request.user_id,
-      amount: request.amount,
-      type: 'transfer',
-      description: `Transferencia bancaria aprobada - Ref: ${request.reference_number || id}`,
-      balance_before: balanceBefore,
-      balance_after: balanceAfter
-    })
 
     // Marcar como aprobada
     await db
@@ -82,7 +59,7 @@ export async function PATCH(
     return NextResponse.json({ 
       success: true, 
       action: 'approved',
-      balance_after: balanceAfter 
+      kwh_balance: credited.kwhAfter
     })
   }
 

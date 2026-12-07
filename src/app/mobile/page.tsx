@@ -1,5 +1,6 @@
 'use client'
 import { useEffect, useState, Suspense, lazy, useCallback } from 'react'
+import { kwhToEstimatedMinutes } from '@/lib/billing'
 import { supabase } from '@/lib/supabase'
 import { useRouter, useSearchParams } from 'next/navigation'
 import { MobileToast } from '@/components/MobileToast'
@@ -141,7 +142,7 @@ function ReceiptModal({ receipt, onClose }: { receipt: Receipt; onClose: () => v
         <div className="bg-gray-800 rounded-2xl p-4 text-left space-y-3 mb-5">
           <div className="flex justify-between"><span className="text-gray-400 text-sm">Cargador</span><span className="text-white text-sm font-semibold">{receipt.chargerName}</span></div>
           <div className="flex justify-between"><span className="text-gray-400 text-sm">Inicio</span><span className="text-white text-sm">{new Date(receipt.startedAt).toLocaleTimeString('es-EC')}</span></div>
-          <div className="flex justify-between pt-2 border-t border-gray-700"><span className="text-gray-400 text-sm">Saldo restante</span><span className="text-green-400 text-lg font-bold">${receipt.balance.toFixed(2)}</span></div>
+          <div className="flex justify-between pt-2 border-t border-gray-700"><span className="text-gray-400 text-sm">Tiempo disponible</span><span className="text-green-400 text-lg font-bold">{receipt.balance.toFixed(1)} kWh (≈{kwhToEstimatedMinutes(receipt.balance)} min)</span></div>
         </div>
         <button onClick={onClose} className="w-full py-3.5 bg-green-600 hover:bg-green-500 active:scale-[0.98] text-white font-semibold rounded-2xl transition-all">Entendido</button>
       </div>
@@ -346,7 +347,7 @@ function MobileContent() {
       if (!session) { router.push('/mobile/login'); return }
       setUser(session.user)
       fetch('/api/wallet/balance', { headers: { Authorization: `Bearer ${session.access_token}` } })
-        .then(r => r.json()).then(d => setBalance(d.balance ?? 0)).catch(() => {})
+        .then(r => r.json()).then(d => setBalance(Number(d.kwh_balance ?? 0))).catch(() => {})
       fetchReservations(session.access_token)
           supabase.from('charging_sessions').select('charger_id, started_at, charging_started_at, expires_at, chargers(name)').eq('user_id', session.user.id).eq('status', 'active').maybeSingle().then(({ data }) => {
             if (data) setActiveSession({
@@ -420,8 +421,8 @@ function MobileContent() {
         charging_started_at: null,
         expires_at: data.expiresAt || null,
       })
-      setReceipt({ chargerName: data.chargerName || chargerId, balance: data.balance ?? 0, sessionId: data.sessionId, startedAt: now })
-      setBalance(data.balance ?? 0)
+      setReceipt({ chargerName: data.chargerName || chargerId, balance: Number(data.kwhBalance ?? 0), sessionId: data.sessionId, startedAt: now })
+      setBalance(Number(data.kwhBalance ?? 0))
       fetchChargers()
       fetchReservations(session.access_token)
     } catch { setToast({ msg: 'Error de conexión.', type: 'error' }) }
@@ -510,7 +511,7 @@ function MobileContent() {
           <MapToggle mapView={mapView} onToggle={() => setMapView(v => !v)} />
           <button onClick={() => router.push('/wallet')}
             className="flex items-center gap-1.5 bg-gray-800 border border-gray-700 px-3 py-2 rounded-xl">
-            <span className="text-green-400 text-sm font-bold">{balance !== null ? `$${balance.toFixed(2)}` : '...'}</span>
+            <span className="text-green-400 text-sm font-bold">{balance !== null ? `${balance.toFixed(1)} kWh` : '...'}</span>
           </button>
           <button onClick={() => router.push('/mobile/profile')}
             className="w-9 h-9 rounded-full bg-green-700 flex items-center justify-center text-white text-sm font-bold flex-shrink-0">

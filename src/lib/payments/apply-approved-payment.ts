@@ -4,6 +4,7 @@
  */
 
 import { createClient } from '@supabase/supabase-js';
+import { creditPurchase } from '@/lib/charging/wallet';
 import { PaymentContext, PaymentStatus } from './core/payment-types';
 import { getPaymentRepository, PaymentRecord } from '@/lib/database/payment-repository';
 
@@ -51,48 +52,14 @@ export async function applyApprovedPayment(
   });
 
   if (payment.context === PaymentContext.WALLET_RECHARGE) {
-    const { data: balanceRow } = await supabase
-      .from('user_balances')
-      .select('balance, minutes_balance')
-      .eq('user_id', payment.user_id)
-      .single();
-
-    const balanceBefore = parseFloat(balanceRow?.balance || '0');
-    const minutesBefore = parseInt(String(balanceRow?.minutes_balance ?? 0));
     const amount = parseFloat(payment.amount.toString());
-    const balanceAfter = parseFloat((balanceBefore + amount).toFixed(2));
-
-    // Look up package minutes for this price
-    const { data: pkg } = await supabase
-      .from('minute_packages')
-      .select('minutes')
-      .eq('price_usd', amount)
-      .eq('active', true)
-      .single();
-    const minutesToAdd = pkg?.minutes ?? Math.round(amount * 10);
-    const minutesAfter = minutesBefore + minutesToAdd;
-
-    await supabase.from('user_balances').upsert(
-      { user_id: payment.user_id, balance: balanceAfter, minutes_balance: minutesAfter, currency: 'USD', updated_at: new Date().toISOString() },
-      { onConflict: 'user_id' }
-    );
-
-    await supabase.from('balance_transactions').insert({
-      user_id: payment.user_id,
-      amount,
+    const res = await creditPurchase(supabase, payment.user_id, amount, {
       type: 'recharge',
       description: payment.description || `Recarga vía ${payment.provider} - $${amount}`,
-      payment_gateway: payment.provider,
-      payment_id: payment.id,
-      balance_before: balanceBefore,
-      balance_after: balanceAfter,
-      gateway_metadata: extras.providerPayload || {},
-      deuna_transaction_id: payment.payment_id,
-      deuna_transfer_number: extras.transferNumber,
-      minutes_amount: minutesToAdd,
-      minutes_before: minutesBefore,
-      minutes_after: minutesAfter,
     });
+    const balanceAfter = res.kwhAfter;
+    const minutesToAdd = 0;
+    const minutesAfter = 0;
 
     console.log('[ApplyApprovedPayment] Wallet recharged', {
       userId: payment.user_id,

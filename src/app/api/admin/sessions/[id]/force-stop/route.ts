@@ -1,4 +1,5 @@
 import { createClient } from '@supabase/supabase-js'
+import { closeAndBillSession } from '@/lib/charging/close-session'
 import { NextRequest, NextResponse } from 'next/server'
 import { logAuditEvent } from '@/lib/audit-log'
 
@@ -101,7 +102,7 @@ export async function POST(
   // Fetch session to validate state and get balance/charger data
   const { data: session, error: fetchError } = await supabase
     .from('charging_sessions')
-    .select('user_id, charger_id, amount_charged, ended_at')
+    .select('user_id, charger_id, ended_at')
     .eq('id', id)
     .single()
 
@@ -113,48 +114,18 @@ export async function POST(
     return NextResponse.json({ error: 'La sesiÃ³n ya estÃ¡ cerrada' }, { status: 409 })
   }
 
-  // Force-stop: mark session as ended in DB
-  const { error: updateError } = await supabase
-    .from('charging_sessions')
-    .update({ ended_at: new Date().toISOString(), status: 'completed' })
-    .eq('id', id)
-
-  if (updateError) {
-    return NextResponse.json({ error: updateError.message }, { status: 500 })
-  }
-
-  // Restore charger status to Available
-  if (session.charger_id) {
-    await supabase
-      .from('chargers')
-      .update({ status: 'Available' })
-      .eq('id', session.charger_id)
-  }
-
-  // Send OCPP RemoteStopTransaction to physical charger (best-effort)
+  // Detener el cargador; el StopTransaction cobrará los kWh medidos si llega.
   if (session.charger_id) {
     await sendRemoteStop(session.charger_id)
   }
-
-  // Restore wallet balance if a charge was deducted
-  const amountToRestore = Number(session.amount_charged ?? 0)
-  if (amountToRestore > 0 && session.user_id) {
-    const { data: existing } = await supabase
-      .from('user_balances')
-      .select('balance')
-      .eq('user_id', session.user_id)
-      .single()
-    const currentBalance = Number(existing?.balance ?? 0)
-    const newBalance = currentBalance + amountToRestore
-    await supabase.from('user_balances').upsert(
-      {
-        user_id: session.user_id,
-        balance: newBalance,
-        updated_at: new Date().toISOString(),
-      },
-      { onConflict: 'user_id' }
-    )
-  }
+  // Si el cargador no responde, la sesión se cierra aquí sin cobro (no hay lectura de medidor).
+  const { data: full } = await supabase
+    .from('charging_sessions')
+    .select('id, user_id, charger_id, charger_name, started_at, charging_started_at, created_at, meter_start')
+    .eq('id', id)
+    .single()
+  if (full) await closeAndBillSession(supabase, full, { reason: 'AdminForceStop' })
+  const amountToRestore = 0
 
   // Log the forced stop for audit trail
   logAuditEvent(
@@ -171,6 +142,6 @@ export async function POST(
 
   return NextResponse.json({
     success: true,
-    message: 'SesiÃ³n cerrada forzosamente, saldo restaurado y cargador detenido',
+    message: 'Sesión cerrada forzosamente y cargador detenido',
   })
 }

@@ -10,6 +10,8 @@
  */
 
 import { BaseUseCase, UseCaseError } from './base-use-case';
+import { usdToKwh } from '@/lib/billing';
+import { adjustKwh, getKwhBalance } from '@/lib/charging/wallet';
 import { initializePaymentGateway, PaymentProvider, PaymentContext } from '@/lib/payments';
 import { getPaymentRepository } from '@/lib/database/payment-repository';
 import { createClient } from '@supabase/supabase-js';
@@ -172,44 +174,21 @@ export class RefundPaymentUseCase extends BaseUseCase<
       // RECARGA: Restar del saldo del usuario
       this.log('Refunding wallet recharge', { userId, amount: refundAmount });
       
-      const { data: balanceRow } = await supabase
-        .from('user_balances')
-        .select('balance')
-        .eq('user_id', userId)
-        .single();
-
-      const currentBalance = parseFloat(balanceRow?.balance || '0');
-      
-      if (currentBalance < refundAmount) {
+      const kwhToRemove = usdToKwh(refundAmount);
+      const available = await getKwhBalance(supabase, userId);
+      if (available < kwhToRemove) {
         throw new UseCaseError(
           'Saldo insuficiente para procesar la devolución',
           'INSUFFICIENT_BALANCE',
           400
         );
       }
-
-      const newBalance = parseFloat((currentBalance - refundAmount).toFixed(2));
-
-      // Actualizar saldo
-      await supabase.from('user_balances').upsert({
-        user_id: userId,
-        balance: newBalance,
-        currency: 'USD',
-        updated_at: new Date().toISOString(),
-      }, { onConflict: 'user_id' });
-
-      // Registrar transacción de devolución
-      await supabase.from('balance_transactions').insert({
-        user_id: userId,
-        amount: -refundAmount, // Negativo para devolución
+      const res = await adjustKwh(supabase, userId, -kwhToRemove, {
         type: 'refund',
+        amountUsd: -refundAmount,
         description: `Devolución: ${reason || 'Sin motivo especificado'}`,
-        payment_gateway: payment.provider,
-        payment_id: payment.id,
-        balance_before: currentBalance,
-        balance_after: newBalance,
-        gateway_metadata: { refundId, originalPaymentId: payment.payment_id },
       });
+      const newBalance = res.kwhAfter;
 
       balanceRestored = newBalance;
 

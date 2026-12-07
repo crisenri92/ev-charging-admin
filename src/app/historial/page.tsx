@@ -18,8 +18,7 @@ interface ChargingSession {
 }
 
 interface BalanceSummary {
-  balance: number;
-  currency: string;
+  kwh_balance: number;
 }
 
 function formatDate(iso: string | null) {
@@ -65,7 +64,7 @@ export default function HistorialPage() {
             .limit(50),
           supabase
             .from('user_balances')
-            .select('balance, currency')
+            .select('kwh_balance')
             .eq('user_id', user.id)
             .single(),
         ]);
@@ -106,7 +105,7 @@ export default function HistorialPage() {
       {/* Resumen */}
       <div className="grid grid-cols-2 sm:grid-cols-4 gap-4">
         {[
-          { label: 'Saldo actual', value: balance ? `$${balance.balance.toFixed(2)}` : '—' },
+          { label: 'Saldo de energía', value: balance ? `${Number(balance.kwh_balance ?? 0).toFixed(1)} kWh` : '—' },
           { label: 'Sesiones completadas', value: completed.toString() },
           { label: 'Energía total (kWh)', value: totalEnergy.toFixed(2) },
           { label: 'Costo total', value: `$${totalCost.toFixed(2)}` },

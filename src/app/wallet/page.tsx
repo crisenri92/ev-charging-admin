@@ -21,6 +21,8 @@ interface Transaction {
   type: string
   description: string
   balance_after: number
+  kwh_amount?: number | null
+  kwh_after?: number | null
   created_at: string
 }
 
@@ -44,6 +46,7 @@ interface ActiveSession {
   id: string
   charger_name: string | null
   started_at: string
+  charging_started_at?: string | null
   cost: number
 }
 
@@ -117,7 +120,7 @@ function WalletContent() {
       fetch('/api/wallet/balance', { headers }),
       fetch('/api/wallet/history', { headers }),
     ])
-    const { balance } = await balRes.json()
+    const { kwh_balance: balance } = await balRes.json()
     const { transactions } = await histRes.json()
     setBalance(balance ?? 0)
     setTransactions(transactions || [])
@@ -140,7 +143,7 @@ function WalletContent() {
         if (!user) return
         const { data } = await supabase
           .from('charging_sessions')
-          .select('id, charger_name, started_at, cost')
+          .select('id, charger_name, started_at, charging_started_at, cost')
           .eq('user_id', user.id)
           .eq('status', 'active')
           .maybeSingle()
@@ -158,7 +161,7 @@ function WalletContent() {
   useEffect(() => {
     if (!activeSession) { setSessionElapsed(0); return }
     const update = () => {
-      setSessionElapsed(Math.round((Date.now() - new Date(activeSession.started_at).getTime()) / 1000))
+      setSessionElapsed(Math.max(0, Math.round((Date.now() - new Date(activeSession.charging_started_at || activeSession.started_at).getTime()) / 1000)))
     }
     update()
     const interval = setInterval(update, 1000)
@@ -350,10 +353,11 @@ function WalletContent() {
 
   const customAmt = parseFloat(customAmount)
   const busy = recharging || waitingPayment
-  const availableKwh = (balance ?? 0) / pricePerKwh
-  const availableMinutes = (availableKwh / CHARGER_POWER_KW) * 60
-  // Minutes remaining = balance / price_per_kwh / charger_power_kw * 60
-  const minutesRemaining = balance !== null ? Math.max(0, (balance / 0.15 / CHARGER_POWER_KW) * 60) : 0
+  // balance = saldo de energía en kWh (BD). Al terminar la carga se descuentan los kWh medidos;
+  // mientras carga se estima en vivo la energía usada a potencia nominal. Minutos = estimado.
+  const liveKwh = activeSession ? (sessionElapsed / 3600) * CHARGER_POWER_KW : 0
+  const availableKwh = Math.max(0, (balance ?? 0) - liveKwh)
+  const minutesRemaining = balance !== null ? (availableKwh / CHARGER_POWER_KW) * 60 : 0
 
   async function redeemVoucher() {
     if (!voucherCode.trim() || redeeming) return
@@ -433,12 +437,10 @@ function WalletContent() {
             : (
               <div>
                 <p className="text-7xl font-bold text-white tracking-tight tabular-nums">
-                  {balance !== null && balance > 0 ? Math.floor(minutesRemaining) : '0'}
+                  {Math.floor(minutesRemaining)}
                   <span className="text-3xl text-green-400 ml-2 font-semibold">min</span>
                 </p>
-                {balance !== null && (
-                  <p className="text-gray-400 text-sm mt-2">Saldo: <span className="text-white font-semibold">${balance.toFixed(2)}</span></p>
-                )}
+                <p className="text-gray-400 text-xs mt-2">{availableKwh.toFixed(1)} kWh de energía · tiempo estimado a {CHARGER_POWER_KW} kW</p>
               </div>
             )
           }
@@ -447,7 +449,7 @@ function WalletContent() {
               <div className="text-center">
                 <p className="text-xs text-gray-500 uppercase tracking-wide mb-0.5">Energía</p>
                 <p className="text-blue-400 font-bold text-lg">
-                  {balance > 0 ? availableKwh.toFixed(1) + ' kWh' : '—'}
+                  {minutesRemaining > 0 ? availableKwh.toFixed(1) + ' kWh' : '—'}
                 </p>
                 <p className="text-gray-600 text-xs">a {CHARGER_POWER_KW} kW</p>
               </div>
@@ -480,12 +482,12 @@ function WalletContent() {
           </div>
           <div className="mt-3 pt-3 border-t border-green-800/40">
             <div className="flex justify-between text-xs text-gray-400">
-              <span>Costo actual:</span>
-              <span className="text-orange-400 font-semibold">${((sessionElapsed / 3600) * CHARGER_POWER_KW * pricePerKwh).toFixed(3)}</span>
+              <span>Energía usada (estimada):</span>
+              <span className="text-orange-400 font-semibold">{liveKwh.toFixed(2)} kWh</span>
             </div>
             <div className="mt-1 flex justify-between text-xs text-gray-400">
               <span>Tiempo restante aprox.:</span>
-              <span className="text-green-400 font-semibold">{balance !== null && balance > 0 ? formatChargingTime(minutesRemaining) : '—'}</span>
+              <span className="text-green-400 font-semibold">{minutesRemaining > 0 ? formatChargingTime(minutesRemaining) : '—'}</span>
             </div>
           </div>
         </div>
@@ -758,10 +760,18 @@ function WalletContent() {
                     <p className="text-gray-500 text-xs">{formatDate(t.created_at)}</p>
                   </div>
                   <div className="text-right flex-shrink-0">
-                    <p className={`font-bold text-sm ${t.amount > 0 ? 'text-green-400' : 'text-red-400'}`}>
-                      {t.amount > 0 ? '+' : ''}{t.amount.toFixed(2)}
-                    </p>
-                    <p className="text-gray-600 text-xs">${t.balance_after?.toFixed(2)}</p>
+                    {t.kwh_amount != null ? (
+                      <>
+                        <p className={`font-bold text-sm ${t.kwh_amount >= 0 ? 'text-green-400' : 'text-red-400'}`}>
+                          {t.kwh_amount > 0 ? '+' : ''}{Number(t.kwh_amount).toFixed(2)} kWh
+                        </p>
+                        <p className="text-gray-600 text-xs">{Number(t.kwh_after ?? 0).toFixed(1)} kWh</p>
+                      </>
+                    ) : (
+                      <p className={`font-bold text-sm ${t.amount > 0 ? 'text-green-400' : 'text-red-400'}`}>
+                        {t.amount > 0 ? 'Recarga' : 'Carga'}
+                      </p>
+                    )}
                   </div>
                 </div>
               ))}

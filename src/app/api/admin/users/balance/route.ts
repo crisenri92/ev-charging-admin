@@ -1,4 +1,5 @@
 import { createClient } from '@supabase/supabase-js'
+import { adjustKwh, getKwhBalance } from '@/lib/charging/wallet'
 import { NextRequest, NextResponse } from 'next/server'
 import { logAuditEvent } from '@/lib/audit-log'
 
@@ -22,35 +23,13 @@ export async function POST(req: NextRequest) {
     if (!userId || amount === undefined || !operation)
       return NextResponse.json({ error: 'Missing fields' }, { status: 400 })
 
-    const { data: existing } = await supabase
-      .from('user_balances')
-      .select('balance')
-      .eq('user_id', userId)
-      .single()
-    const currentBalance = Number(existing?.balance ?? 0)
-
-    let newBalance: number
-    if (operation === 'add') newBalance = currentBalance + Number(amount)
-    else if (operation === 'subtract') newBalance = Math.max(0, currentBalance - Number(amount))
-    else newBalance = Number(amount)
-
-    const { error } = await supabase.from('user_balances').upsert(
-      { user_id: userId, balance: newBalance, updated_at: new Date().toISOString() },
-      { onConflict: 'user_id' }
-    )
-    if (error) return NextResponse.json({ error: error.message }, { status: 500 })
-
-    const adjustedAmount =
-      operation === 'add' ? Number(amount)
-      : operation === 'subtract' ? -Math.min(Number(amount), currentBalance)
-      : newBalance - currentBalance
-    await supabase.from('balance_transactions').insert({
-      user_id: userId,
-      amount: adjustedAmount,
+    // Ajuste manual en kWh (saldo de energía prepagada)
+    const kwh = Math.abs(Number(amount))
+    const before = await getKwhBalance(supabase, userId)
+    const delta = operation === 'add' ? kwh : operation === 'subtract' ? -kwh : kwh - before
+    const res = await adjustKwh(supabase, userId, delta, {
       type: 'manual_adjustment',
-      description: `Admin adjustment (${operation})${reason ? ': ' + reason : ''}`,
-      balance_before: currentBalance,
-      balance_after: newBalance,
+      description: `Admin adjustment (${operation}) ${kwh} kWh${reason ? ': ' + reason : ''}`,
     })
 
     logAuditEvent(
@@ -62,12 +41,12 @@ export async function POST(req: NextRequest) {
         operation,
         amount: Number(amount),
         reason: reason ?? null,
-        balance_before: currentBalance,
-        balance_after: newBalance,
+        kwh_before: res.kwhBefore,
+        kwh_after: res.kwhAfter,
       }
     )
 
-    return NextResponse.json({ success: true, newBalance })
+    return NextResponse.json({ success: true, kwhBalance: res.kwhAfter })
   } catch (e: any) {
     return NextResponse.json({ error: e.message }, { status: 500 })
   }
