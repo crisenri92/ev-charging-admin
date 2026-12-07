@@ -52,7 +52,7 @@ export async function GET(req: NextRequest) {
         else if (t.type === 'recharge' && !desc.includes('[TEST]')) s.paidUsd += amount
         else if (t.type === 'manual_adjustment' && desc.startsWith('Admin adjustment')) s.bonusUsd += amount
       }
-      if (Number(t.kwh_amount) > 0) s.creditedKwh += Number(t.kwh_amount)
+      if (Number(t.kwh_amount) > 0 && !desc.includes('[TEST]')) s.creditedKwh += Number(t.kwh_amount)
     }
     for (const p of [...(legacyPays ?? []), ...(legacyTransfers ?? [])]) {
       if (p.user_id) get(p.user_id).paidUsd += Number(p.amount ?? 0)
