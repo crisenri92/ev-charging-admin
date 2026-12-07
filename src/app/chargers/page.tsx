@@ -147,12 +147,13 @@ export default function ChargersPage() {
   const [activeChargerIds, setActiveChargerIds] = useState<Set<string>>(new Set())
 
   const fetchChargers = useCallback(async () => {
-    const [{ data }, { data: activeSessions }] = await Promise.all([
+    // charging_sessions tiene RLS por usuario: las sesiones activas vienen del servidor
+    const [{ data }, stats] = await Promise.all([
       supabase.from('chargers').select('*').order('created_at'),
-      supabase.from('charging_sessions').select('charger_id').eq('status', 'active'),
+      fetch('/api/admin/dashboard-stats', { cache: 'no-store' }).then(r => (r.ok ? r.json() : null)).catch(() => null),
     ])
     setChargers(data ?? [])
-    setActiveChargerIds(new Set((activeSessions ?? []).map((s: { charger_id: string }) => s.charger_id)))
+    setActiveChargerIds(new Set<string>(stats?.activeChargerIds ?? []))
     setLoading(false)
   }, [])
 
