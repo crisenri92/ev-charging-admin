@@ -10,6 +10,7 @@ interface User {
   bonus_usd: number
   credited_kwh: number
   consumed_kwh: number
+  consumed_usd?: number
   is_test?: boolean
   role: string
   created_at: string
@@ -171,7 +172,7 @@ export default function UsersPage() {
             {[
               { label: 'Total pagado', value: `$${realUsers.reduce((s, u) => s + Number(u.paid_usd || 0), 0).toFixed(2)}`, color: 'text-gray-200', sub: `+$${realUsers.reduce((s, u) => s + Number(u.bonus_usd || 0), 0).toFixed(2)} en cortesías` },
               { label: 'kWh recargados', value: `${realUsers.reduce((s, u) => s + Number(u.credited_kwh || 0), 0).toFixed(1)} kWh`, color: 'text-blue-400' },
-              { label: 'kWh consumidos', value: `${realUsers.reduce((s, u) => s + Number(u.consumed_kwh || 0), 0).toFixed(1)} kWh`, color: 'text-orange-400' },
+              { label: 'kWh consumidos', value: `${realUsers.reduce((s, u) => s + Number(u.consumed_kwh || 0), 0).toFixed(1)} kWh`, color: 'text-orange-400', sub: `$${realUsers.reduce((s, u) => s + Number(u.consumed_usd || 0), 0).toFixed(2)} en energía` },
               { label: 'kWh restantes', value: `${realUsers.reduce((s, u) => s + Number(u.balance || 0), 0).toFixed(1)} kWh`, color: 'text-green-400' },
             ].map(t => (
               <div key={t.label} className="rounded-xl border border-gray-800 bg-gray-900 p-4">
@@ -211,7 +212,7 @@ export default function UsersPage() {
                     </td>
                     <td className="px-4 py-3 text-right text-gray-300 tabular-nums">${Number(u.paid_usd).toFixed(2)}{Number(u.bonus_usd) > 0 && <div className="text-[10px] text-gray-500" title="Ajustes manuales del admin y vouchers (no es dinero recibido)">+${Number(u.bonus_usd).toFixed(2)} cortesía</div>}</td>
                     <td className="px-4 py-3 text-right text-blue-400 tabular-nums">{Number(u.credited_kwh).toFixed(1)} kWh</td>
-                    <td className="px-4 py-3 text-right text-orange-400 tabular-nums">{Number(u.consumed_kwh).toFixed(1)} kWh</td>
+                    <td className="px-4 py-3 text-right text-orange-400 tabular-nums">{Number(u.consumed_kwh).toFixed(1)} kWh{Number(u.consumed_usd) > 0 && <div className="text-[10px] text-gray-500">${Number(u.consumed_usd).toFixed(2)}</div>}</td>
                     <td className="px-4 py-3 text-right text-green-400 font-medium tabular-nums">{Number(u.balance).toFixed(1)} kWh</td>
                     <td className="px-4 py-3">
                       <span className={`text-xs px-2 py-1 rounded-full ${u.role === 'admin' ? 'bg-purple-500/20 text-purple-400' : 'bg-gray-500/20 text-gray-400'}`}>

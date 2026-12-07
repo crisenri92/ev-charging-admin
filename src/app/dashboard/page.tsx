@@ -14,6 +14,10 @@ interface DashboardStats {
   monthRevenue: number | null
   monthSessions: number
   allTimeKwh: number
+  allTimeUsd: number
+  monthReceived: number
+  monthReceipts: number
+  totalReceived: number
   hasSessions: boolean
 }
 
@@ -53,7 +57,7 @@ function SkeletonStatCard({ gradient, border, glow }: { gradient: string; border
 export default function DashboardPage() {
   const [stats, setStats] = useState<DashboardStats>({
     total: 0, available: 0, charging: 0, offline: 0,
-    totalKwh: null, monthRevenue: null, monthSessions: 0, allTimeKwh: 0, hasSessions: false
+    totalKwh: null, monthRevenue: null, monthSessions: 0, allTimeKwh: 0, allTimeUsd: 0, monthReceived: 0, monthReceipts: 0, totalReceived: 0, hasSessions: false
   })
   const [loading, setLoading] = useState(true)
   const [mapChargers, setMapChargers] = useState<any[]>([])
@@ -73,6 +77,7 @@ export default function DashboardPage() {
         let hasSessions = false
         let monthSessions = 0
         let allTimeKwh = 0
+        let allTimeUsd = 0, monthReceived = 0, monthReceipts = 0, totalReceived = 0
         try {
           // charging_sessions tiene RLS por usuario: las métricas vienen del servidor
           const res = await fetch('/api/admin/dashboard-stats', { cache: 'no-store' })
@@ -83,6 +88,10 @@ export default function DashboardPage() {
             monthRevenue = Number(s.monthRevenue ?? 0)
             monthSessions = Number(s.monthSessions ?? 0)
             allTimeKwh = Number(s.totalKwh ?? 0)
+            allTimeUsd = Number(s.totalConsumedUsd ?? 0)
+            monthReceived = Number(s.monthReceivedUsd ?? 0)
+            monthReceipts = Number(s.monthReceipts ?? 0)
+            totalReceived = Number(s.totalReceivedUsd ?? 0)
           } else {
             console.error('[dashboard] dashboard-stats returned', res.status)
           }
@@ -90,7 +99,7 @@ export default function DashboardPage() {
           console.error('[dashboard] dashboard-stats failed:', err)
         }
 
-        setStats({ total, available, charging, offline, totalKwh, monthRevenue, monthSessions, allTimeKwh, hasSessions })
+        setStats({ total, available, charging, offline, totalKwh, monthRevenue, monthSessions, allTimeKwh, allTimeUsd, monthReceived, monthReceipts, totalReceived, hasSessions })
       } finally {
         setLoading(false)
       }
@@ -206,8 +215,8 @@ export default function DashboardPage() {
       ) : stats.hasSessions ? (
         <div className="grid grid-cols-1 gap-4 md:grid-cols-2">
           <StatCard
-            label="kWh entregados (mes)" value={`${(stats.totalKwh ?? 0).toFixed(1)} kWh`}
-            sub={`${stats.monthSessions} sesiones este mes · ${stats.allTimeKwh.toFixed(1)} kWh históricos`}
+            label="Energía consumida (mes)" value={`${(stats.totalKwh ?? 0).toFixed(1)} kWh`}
+            sub={`$${(stats.monthRevenue ?? 0).toFixed(2)} · ${stats.monthSessions} sesiones · histórico ${stats.allTimeKwh.toFixed(1)} kWh ($${stats.allTimeUsd.toFixed(2)})`}
             gradient="from-purple-600/25 via-purple-600/10 to-purple-600/0"
             border="border-purple-500/25" text="text-purple-300" glow="shadow-purple-500/10"
             icon={
@@ -217,8 +226,8 @@ export default function DashboardPage() {
             }
           />
           <StatCard
-            label="Ingresos del mes" value={`$${(stats.monthRevenue ?? 0).toFixed(2)}`}
-            sub="Valor de la energía cargada (tarifa × kWh)"
+            label="Dinero recibido (mes)" value={`$${stats.monthReceived.toFixed(2)}`}
+            sub={`${stats.monthReceipts} recargas este mes · histórico $${stats.totalReceived.toFixed(2)}`}
             gradient="from-teal-600/25 via-teal-600/10 to-teal-600/0"
             border="border-teal-500/25" text="text-teal-300" glow="shadow-teal-500/10"
             icon={
