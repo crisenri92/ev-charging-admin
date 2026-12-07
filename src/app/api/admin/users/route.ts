@@ -24,7 +24,7 @@ export async function GET(req: NextRequest) {
     const { data: balances } = await supabase
       .from('user_balances').select('*').in('user_id', userIds)
     const { data: profiles } = await supabase
-      .from('profiles').select('id, role').in('id', userIds)
+      .from('profiles').select('id, role, is_test').in('id', userIds)
 
     // Resumen de energía por usuario (vista interna de admin)
     const { data: txs } = await supabase
@@ -77,6 +77,7 @@ export async function GET(req: NextRequest) {
         credited_kwh: Math.round((summary.get(u.id)?.creditedKwh ?? 0) * 1000) / 1000,
         consumed_kwh: Math.round((summary.get(u.id)?.consumedKwh ?? 0) * 1000) / 1000,
         role: profile.role ?? 'user',
+        is_test: !!profile.is_test,
         created_at: u.created_at,
         last_sign_in_at: u.last_sign_in_at,
       }

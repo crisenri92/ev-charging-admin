@@ -10,6 +10,7 @@ interface User {
   bonus_usd: number
   credited_kwh: number
   consumed_kwh: number
+  is_test?: boolean
   role: string
   created_at: string
   last_sign_in_at: string | null
@@ -144,6 +145,8 @@ export default function UsersPage() {
     }
   }
 
+  const realUsers = users.filter(u => !u.is_test)
+
   return (
     <div>
       <div className="flex items-center justify-between mb-8">
@@ -162,13 +165,14 @@ export default function UsersPage() {
         <div className="text-gray-400 text-center py-12">Cargando usuarios...</div>
       ) : (
         <>
-          {/* Totales generales */}
+          {/* Totales generales (sin cuentas de prueba) */}
+          <p className="text-xs text-gray-500 mb-2">Totales sin cuentas de prueba ({users.length - realUsers.length} excluidas)</p>
           <div className="grid grid-cols-2 md:grid-cols-4 gap-3 mb-6">
             {[
-              { label: 'Total pagado', value: `$${users.reduce((s, u) => s + Number(u.paid_usd || 0), 0).toFixed(2)}`, color: 'text-gray-200', sub: `+$${users.reduce((s, u) => s + Number(u.bonus_usd || 0), 0).toFixed(2)} en cortesías` },
-              { label: 'kWh recargados', value: `${users.reduce((s, u) => s + Number(u.credited_kwh || 0), 0).toFixed(1)} kWh`, color: 'text-blue-400' },
-              { label: 'kWh consumidos', value: `${users.reduce((s, u) => s + Number(u.consumed_kwh || 0), 0).toFixed(1)} kWh`, color: 'text-orange-400' },
-              { label: 'kWh restantes', value: `${users.reduce((s, u) => s + Number(u.balance || 0), 0).toFixed(1)} kWh`, color: 'text-green-400' },
+              { label: 'Total pagado', value: `$${realUsers.reduce((s, u) => s + Number(u.paid_usd || 0), 0).toFixed(2)}`, color: 'text-gray-200', sub: `+$${realUsers.reduce((s, u) => s + Number(u.bonus_usd || 0), 0).toFixed(2)} en cortesías` },
+              { label: 'kWh recargados', value: `${realUsers.reduce((s, u) => s + Number(u.credited_kwh || 0), 0).toFixed(1)} kWh`, color: 'text-blue-400' },
+              { label: 'kWh consumidos', value: `${realUsers.reduce((s, u) => s + Number(u.consumed_kwh || 0), 0).toFixed(1)} kWh`, color: 'text-orange-400' },
+              { label: 'kWh restantes', value: `${realUsers.reduce((s, u) => s + Number(u.balance || 0), 0).toFixed(1)} kWh`, color: 'text-green-400' },
             ].map(t => (
               <div key={t.label} className="rounded-xl border border-gray-800 bg-gray-900 p-4">
                 <p className="text-[10px] md:text-xs text-gray-500 uppercase">{t.label}</p>
@@ -202,6 +206,7 @@ export default function UsersPage() {
                           {(u.email?.[0] ?? '?').toUpperCase()}
                         </div>
                         <span className="text-white text-xs">{u.email}</span>
+                        {u.is_test && <span className="text-[10px] px-1.5 py-0.5 rounded bg-yellow-500/15 text-yellow-400">prueba</span>}
                       </div>
                     </td>
                     <td className="px-4 py-3 text-right text-gray-300 tabular-nums">${Number(u.paid_usd).toFixed(2)}{Number(u.bonus_usd) > 0 && <div className="text-[10px] text-gray-500" title="Ajustes manuales del admin y vouchers (no es dinero recibido)">+${Number(u.bonus_usd).toFixed(2)} cortesía</div>}</td>
@@ -239,7 +244,7 @@ export default function UsersPage() {
                     {(u.email?.[0] ?? '?').toUpperCase()}
                   </div>
                   <div className="min-w-0">
-                    <p className="text-white text-sm truncate">{u.email}</p>
+                    <p className="text-white text-sm truncate">{u.email}{u.is_test && <span className="ml-1 text-[10px] px-1.5 py-0.5 rounded bg-yellow-500/15 text-yellow-400">prueba</span>}</p>
                     <p className="text-gray-500 text-xs">{u.created_at ? new Date(u.created_at).toLocaleDateString('es-MX') : '-'}</p>
                   </div>
                 </div>
