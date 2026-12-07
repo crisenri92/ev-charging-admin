@@ -100,7 +100,9 @@ Si hay CUALQUIER duda, baja el confidence y explícalo en reason.`
     },
     body: JSON.stringify({
       model: 'claude-haiku-5-5',
-      max_tokens: 512,
+      max_tokens: 4096,
+      // Haiku 5.5 piensa por defecto (adaptive); esfuerzo bajo = más rápido y barato
+      output_config: { effort: 'low' },
       messages: [
         {
           role: 'user',
@@ -121,7 +123,10 @@ Si hay CUALQUIER duda, baja el confidence y explícalo en reason.`
   }
 
   const result = await response.json()
-  const text = result.content?.[0]?.text ?? ''
+  // Haiku 5.5 devuelve primero un bloque 'thinking' (texto vacío): buscar el bloque de texto
+  const textBlock = (result.content ?? []).find((b: any) => b.type === 'text')
+  const text = textBlock?.text ?? ''
+  if (!textBlock) console.error('[Claude] Sin bloque de texto. stop_reason:', result.stop_reason, 'bloques:', (result.content ?? []).map((b: any) => b.type).join(','))
 
   let parsed: Omit<ReceiptAnalysis, 'auto_decision' | 'amount_matches' | 'date_ok'>
   try {
