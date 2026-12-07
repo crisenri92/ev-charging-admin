@@ -161,6 +161,21 @@ export default function UsersPage() {
         <div className="text-gray-400 text-center py-12">Cargando usuarios...</div>
       ) : (
         <>
+          {/* Totales generales */}
+          <div className="grid grid-cols-2 md:grid-cols-4 gap-3 mb-6">
+            {[
+              { label: 'Total pagado', value: `$${users.reduce((s, u) => s + Number(u.paid_usd || 0), 0).toFixed(2)}`, color: 'text-gray-200' },
+              { label: 'kWh recargados', value: `${users.reduce((s, u) => s + Number(u.credited_kwh || 0), 0).toFixed(1)} kWh`, color: 'text-blue-400' },
+              { label: 'kWh consumidos', value: `${users.reduce((s, u) => s + Number(u.consumed_kwh || 0), 0).toFixed(1)} kWh`, color: 'text-orange-400' },
+              { label: 'kWh restantes', value: `${users.reduce((s, u) => s + Number(u.balance || 0), 0).toFixed(1)} kWh`, color: 'text-green-400' },
+            ].map(t => (
+              <div key={t.label} className="rounded-xl border border-gray-800 bg-gray-900 p-4">
+                <p className="text-[10px] md:text-xs text-gray-500 uppercase">{t.label}</p>
+                <p className={`text-lg md:text-xl font-semibold tabular-nums ${t.color}`}>{t.value}</p>
+              </div>
+            ))}
+          </div>
+
           {/* Desktop table — hidden on mobile */}
           <div className="hidden md:block rounded-xl border border-gray-800 bg-gray-900 overflow-x-auto">
             <table className="w-full text-sm">
