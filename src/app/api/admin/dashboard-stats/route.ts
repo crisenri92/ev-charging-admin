@@ -20,9 +20,14 @@ export async function GET(req: NextRequest) {
   const now = new Date(Date.now() - 5 * 3600 * 1000)
   const monthStart = new Date(Date.UTC(now.getUTCFullYear(), now.getUTCMonth(), 1, 5)).toISOString()
 
+  // Cuentas de prueba (profiles.is_test) no cuentan en kWh ni ingresos
+  const { data: testProfiles } = await db.from('profiles').select('id').eq('is_test', true)
+  const testIds = new Set((testProfiles ?? []).map((p: any) => p.id))
+  const real = (rows: any[] | null) => (rows ?? []).filter(r => !r.user_id || !testIds.has(r.user_id))
+
   const [monthRes, totalRes, activeRes] = await Promise.all([
-    db.from('charging_sessions').select('energy_kwh, cost').eq('status', 'completed').gte('started_at', monthStart),
-    db.from('charging_sessions').select('energy_kwh').eq('status', 'completed'),
+    db.from('charging_sessions').select('user_id, energy_kwh, cost').eq('status', 'completed').gte('started_at', monthStart),
+    db.from('charging_sessions').select('user_id, energy_kwh').eq('status', 'completed'),
     db.from('charging_sessions').select('charger_id').eq('status', 'active'),
   ])
   const err = monthRes.error || totalRes.error || activeRes.error
@@ -31,11 +36,11 @@ export async function GET(req: NextRequest) {
   const sum = (rows: any[] | null, k: string) => (rows ?? []).reduce((a, r) => a + Number(r[k] ?? 0), 0)
   return NextResponse.json({
     monthStart,
-    monthKwh: Math.round(sum(monthRes.data, 'energy_kwh') * 1000) / 1000,
-    monthRevenue: Math.round(sum(monthRes.data, 'cost') * 100) / 100,
-    monthSessions: monthRes.data?.length ?? 0,
-    totalKwh: Math.round(sum(totalRes.data, 'energy_kwh') * 1000) / 1000,
-    totalSessions: totalRes.data?.length ?? 0,
+    monthKwh: Math.round(sum(real(monthRes.data), 'energy_kwh') * 1000) / 1000,
+    monthRevenue: Math.round(sum(real(monthRes.data), 'cost') * 100) / 100,
+    monthSessions: real(monthRes.data).length,
+    totalKwh: Math.round(sum(real(totalRes.data), 'energy_kwh') * 1000) / 1000,
+    totalSessions: real(totalRes.data).length,
     activeChargerIds: [...new Set((activeRes.data ?? []).map((s: any) => s.charger_id))],
   })
 }
