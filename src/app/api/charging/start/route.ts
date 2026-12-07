@@ -24,7 +24,7 @@ async function getAuthUser(req: NextRequest) {
   return user
 }
 
-/** Envía RemoteStartTransaction al servidor OCPP (ev-charging-csms). */
+/** Envía RemoteStartTransaction al servidor OCPP (ev-charging-csms). Lanza si el cargador no acepta. */
 async function sendRemoteStart(chargerId: string, idTag: string): Promise<void> {
   const ocppServerUrl = process.env.OCPP_SERVER_URL
   if (!ocppServerUrl) {
@@ -44,6 +44,11 @@ async function sendRemoteStart(chargerId: string, idTag: string): Promise<void> 
     // 404 = cargador no conectado al CSMS
     const errorCode = res.status === 404 ? 'charger_not_connected' : (body.error || 'ocpp_error')
     throw Object.assign(new Error(errorCode), { body, status: res.status })
+  }
+  // OCPP 1.6: el cargador responde Accepted o Rejected (HTTP 200 en ambos casos)
+  const body = await res.json().catch(() => ({}))
+  if (body?.status && body.status !== 'Accepted') {
+    throw Object.assign(new Error('charger_rejected'), { body, status: 409 })
   }
 }
 
@@ -134,7 +139,13 @@ export async function POST(req: NextRequest) {
       .select()
       .single()
 
-    if (error) return NextResponse.json({ error: error.message }, { status: 500 })
+    if (error) {
+      // Índice único: ya hay una sesión abierta en este cargador
+      if ((error as any).code === '23505') {
+        return NextResponse.json({ error: 'charger_busy', message: 'El cargador ya tiene una carga en curso.' }, { status: 409 })
+      }
+      return NextResponse.json({ error: error.message }, { status: 500 })
+    }
 
     // Enviar RemoteStartTransaction al cargador físico via CSMS
     try {
@@ -142,6 +153,13 @@ export async function POST(req: NextRequest) {
     } catch (ocppErr: any) {
       console.error('[Charging Start] OCPP RemoteStart failed:', ocppErr.message, ocppErr.body)
       // Si el cargador no está conectado al CSMS, revertir y devolver error claro
+      if (ocppErr.message === 'charger_rejected') {
+        await supabase.from('charging_sessions').delete().eq('id', session.id)
+        return NextResponse.json(
+          { error: 'charger_rejected', message: 'El cargador rechazó el inicio. Verifica que el cable esté conectado y que el cargador esté disponible.' },
+          { status: 409 }
+        )
+      }
       if (ocppErr.message === 'charger_not_connected' || ocppErr.body?.error === 'charger_not_connected') {
         await supabase.from('charging_sessions').delete().eq('id', session.id)
         return NextResponse.json(
