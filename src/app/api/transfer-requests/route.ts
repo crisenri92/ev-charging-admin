@@ -5,6 +5,7 @@ import { supabaseAdmin } from '@/lib/supabase'
 import { createClient } from '@supabase/supabase-js'
 import { analyzeReceipt } from '@/lib/analyze-receipt'
 import { normalizeReference } from '@/lib/ecuador-business-days'
+import { receiptPath, downloadReceipt } from '@/lib/receipts'
 
 export const runtime = 'nodejs'
 
@@ -29,10 +30,12 @@ export async function POST(req: NextRequest) {
   const { amount, reference_number, receipt_url } = body
 
   if (!amount || typeof amount !== 'number' || amount <= 0 || amount > 10000) {
-    return NextResponse.json({ error: 'Invalid amount. Must be between 0 and 10000 USD' }, { status: 400 })
+    return NextResponse.json({ error: 'No se pudo leer el monto del comprobante. Intenta con una imagen más clara.' }, { status: 400 })
   }
-  if (!reference_number && !receipt_url) {
-    return NextResponse.json({ error: 'Must provide reference_number or receipt_url' }, { status: 400 })
+  // El comprobante es obligatorio y debe estar en la carpeta del propio usuario en Storage.
+  const path = receiptPath(receipt_url)
+  if (!path || !path.startsWith(`${user.id}/`) || path.includes('..')) {
+    return NextResponse.json({ error: 'Sube la imagen del comprobante desde la app.' }, { status: 400 })
   }
 
   const db = supabaseAdmin()
@@ -59,7 +62,7 @@ export async function POST(req: NextRequest) {
       amount,
       currency: 'USD',
       reference_number: refNorm ?? (reference_number || null),
-      receipt_url: receipt_url || null,
+      receipt_url: path,
       status: 'pending',
     })
     .select()
@@ -72,9 +75,9 @@ export async function POST(req: NextRequest) {
 
   // Auto-analyze receipt if provided
   let analysis = null
-  if (receipt_url) {
+  {
     try {
-      analysis = await analyzeReceipt(receipt_url, amount)
+      analysis = await analyzeReceipt(await downloadReceipt(db, path), amount)
       console.log(`[TransferRequest] Análisis IA: ${analysis.auto_decision} (confidence: ${analysis.confidence})`)
 
       // Si la IA detecta un número de comprobante que ya existe en otra solicitud, no se acredita

@@ -45,11 +45,26 @@ export async function applyApprovedPayment(
     });
   }
 
-  await repo.updatePaymentStatus(payment.id, PaymentStatus.APPROVED, {
-    customerName: extras.customerName,
-    customerIdentification: extras.customerIdentification,
-    paidAt: extras.paidAt,
-  });
+  // Reclamo atómico: solo una ejecución (webhook o cualquiera de los polls concurrentes)
+  // logra pasar el pago a 'approved'. Las demás no acreditan.
+  const claim: Record<string, unknown> = {
+    status: PaymentStatus.APPROVED,
+    updated_at: new Date().toISOString(),
+  };
+  if (extras.customerName) claim.customer_name = extras.customerName;
+  if (extras.customerIdentification) claim.customer_identification = extras.customerIdentification;
+  if (extras.paidAt) claim.paid_at = extras.paidAt.toISOString();
+
+  const { data: claimed, error: claimErr } = await supabase
+    .from('payments')
+    .update(claim)
+    .eq('id', payment.id)
+    .neq('status', PaymentStatus.APPROVED)
+    .select('id');
+  if (claimErr) throw new Error('No se pudo marcar el pago como aprobado: ' + claimErr.message);
+  if (!claimed || claimed.length === 0) {
+    return { alreadyProcessed: true };
+  }
 
   if (payment.context === PaymentContext.WALLET_RECHARGE) {
     const amount = parseFloat(payment.amount.toString());

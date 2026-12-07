@@ -26,7 +26,8 @@ export async function POST(req: NextRequest) {
     .single()
 
   if (profile?.role === 'admin') {
-    const secret = process.env.ADMIN_SECRET || 'ev-admin-secret-2024'
+    const secret = process.env.ADMIN_SECRET
+    if (!secret) return NextResponse.json({ error: 'ADMIN_SECRET no configurado' }, { status: 500 })
     const response = NextResponse.json({ isAdmin: true, name: user.user_metadata?.full_name || user.email })
     response.cookies.set('admin_token', secret, {
       httpOnly: true,
