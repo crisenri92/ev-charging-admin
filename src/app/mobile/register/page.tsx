@@ -5,7 +5,7 @@ import Link from 'next/link'
 const ERROR_MAP: Record<string, string> = {
   'User already registered': 'Ya existe una cuenta con ese email',
   'A user with this email address has already been registered': 'Ya existe una cuenta con ese email',
-  'Password should be at least 6 characters': 'La contrasena debe tener al menos 6 caracteres',
+  'Password should be at least 6 characters': 'La contraseña debe tener al menos 6 caracteres',
   'Unable to validate email address: invalid format': 'Email invalido',
   'Este correo ya esta registrado.': 'Ya existe una cuenta con ese email',
 }
@@ -39,11 +39,11 @@ export default function RegisterPage() {
     setError('')
 
     if (password !== confirmPwd) {
-      setError('Las contrasenas no coinciden')
+      setError('Las contraseñas no coinciden')
       return
     }
     if (password.length < 6) {
-      setError('La contrasena debe tener al menos 6 caracteres')
+      setError('La contraseña debe tener al menos 6 caracteres')
       return
     }
 
@@ -136,7 +136,7 @@ export default function RegisterPage() {
           </div>
 
           <div>
-            <label className="block text-gray-400 text-xs mb-1.5">Contrasena</label>
+            <label className="block text-gray-400 text-xs mb-1.5">Contraseña</label>
             <div className="relative">
               <input
                 type={showPwd ? 'text' : 'password'}
@@ -153,13 +153,13 @@ export default function RegisterPage() {
           </div>
 
           <div>
-            <label className="block text-gray-400 text-xs mb-1.5">Confirmar contrasena</label>
+            <label className="block text-gray-400 text-xs mb-1.5">Confirmar contraseña</label>
             <div className="relative">
               <input
                 type={showConfirm ? 'text' : 'password'}
                 value={confirmPwd}
                 onChange={e => setConfirmPwd(e.target.value)}
-                placeholder="Repite tu contrasena"
+                placeholder="Repite tu contraseña"
                 required
                 className="w-full px-4 py-3 rounded-xl bg-white/5 border border-white/10 text-white placeholder-gray-600 text-sm focus:outline-none focus:border-green-500/50 pr-10"
               />

@@ -16,7 +16,7 @@ export async function POST(req: NextRequest) {
   const { email, password, fullName } = await req.json()
 
   if (!email || !password) {
-    return NextResponse.json({ error: 'Email y contrasena requeridos' }, { status: 400 })
+    return NextResponse.json({ error: 'Email y contraseña requeridos' }, { status: 400 })
   }
 
   // Use anon client signUp -- Supabase sends confirmation email automatically
