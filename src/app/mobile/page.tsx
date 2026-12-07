@@ -18,8 +18,9 @@ interface Charger {
   address: string | null
 }
 interface Receipt { chargerName: string; balance: number; sessionId: string; startedAt: string }
+interface ChargeSummary { chargerName: string; energyKwh: number; durationSeconds: number; kwhBalance: number | null; estimated: boolean }
 interface Reservation { id: string; charger_id: string; charger_name: string; expires_at: string; duration_minutes: number }
-interface ActiveSession { charger_id: string; charger_name: string; started_at: string; charging_started_at?: string | null; expires_at?: string | null }
+interface ActiveSession { id?: string; charger_id: string; charger_name: string; started_at: string; charging_started_at?: string | null; expires_at?: string | null }
 
 const STATUS_COLOR: Record<string, string> = {
   available: 'bg-green-500', charging: 'bg-yellow-500', offline: 'bg-red-500', unavailable: 'bg-gray-600',
@@ -28,7 +29,7 @@ const STATUS_LABEL: Record<string, string> = {
   available: 'Disponible', charging: 'En uso', offline: 'Sin conexión', unavailable: 'No disponible',
 }
 const ERROR_MAP: Record<string, string> = {
-  insufficient_balance: 'Saldo insuficiente. Recarga tu wallet.',
+  insufficient_balance: 'Saldo insuficiente. Recarga energía.',
   'No autenticado': 'Sesión expirada. Vuelve a iniciar sesión.',
   'Charger not found': 'Cargador no encontrado.',
 }
@@ -142,7 +143,33 @@ function ReceiptModal({ receipt, onClose }: { receipt: Receipt; onClose: () => v
         <div className="bg-gray-800 rounded-2xl p-4 text-left space-y-3 mb-5">
           <div className="flex justify-between"><span className="text-gray-400 text-sm">Cargador</span><span className="text-white text-sm font-semibold">{receipt.chargerName}</span></div>
           <div className="flex justify-between"><span className="text-gray-400 text-sm">Inicio</span><span className="text-white text-sm">{new Date(receipt.startedAt).toLocaleTimeString('es-EC')}</span></div>
-          <div className="flex justify-between pt-2 border-t border-gray-700"><span className="text-gray-400 text-sm">Tiempo disponible</span><span className="text-green-400 text-lg font-bold">{receipt.balance.toFixed(1)} kWh (≈{kwhToEstimatedMinutes(receipt.balance)} min)</span></div>
+          <div className="flex justify-between pt-2 border-t border-gray-700"><span className="text-gray-400 text-sm">Saldo disponible</span><span className="text-green-400 text-lg font-bold">{receipt.balance.toFixed(1)} kWh (≈{kwhToEstimatedMinutes(receipt.balance)} min)</span></div>
+        </div>
+        <button onClick={onClose} className="w-full py-3.5 bg-green-600 hover:bg-green-500 active:scale-[0.98] text-white font-semibold rounded-2xl transition-all">Entendido</button>
+      </div>
+    </div>
+  )
+}
+
+function fmtDuration(sec: number) {
+  const h = Math.floor(sec / 3600)
+  const m = Math.round((sec % 3600) / 60)
+  return h > 0 ? `${h} h ${m} min` : `${m} min`
+}
+
+function SummaryModal({ summary, onClose }: { summary: ChargeSummary; onClose: () => void }) {
+  return (
+    <div className="fixed inset-0 bg-black/80 flex items-end justify-center z-50 p-4 pb-8">
+      <div className="bg-gray-900 rounded-3xl p-6 w-full max-w-sm text-center border border-gray-800">
+        <div className="w-16 h-16 rounded-full bg-green-900/60 border-2 border-green-500 flex items-center justify-center text-3xl mx-auto mb-4">✅</div>
+        <h2 className="text-xl font-bold text-white mb-1">Carga finalizada</h2>
+        <p className="text-gray-400 text-sm mb-5">{summary.chargerName}</p>
+        <div className="bg-gray-800 rounded-2xl p-4 text-left space-y-3 mb-5">
+          <div className="flex justify-between"><span className="text-gray-400 text-sm">Energía cargada</span><span className="text-white text-sm font-semibold">{summary.energyKwh.toFixed(2)} kWh{summary.estimated ? ' (estimado)' : ''}</span></div>
+          <div className="flex justify-between"><span className="text-gray-400 text-sm">Duración</span><span className="text-white text-sm">{fmtDuration(summary.durationSeconds)}</span></div>
+          {summary.kwhBalance != null && (
+            <div className="flex justify-between pt-2 border-t border-gray-700"><span className="text-gray-400 text-sm">Saldo restante</span><span className="text-green-400 text-lg font-bold">{summary.kwhBalance.toFixed(1)} kWh <span className="text-xs text-gray-400 font-normal">(≈{kwhToEstimatedMinutes(summary.kwhBalance)} min)</span></span></div>
+          )}
         </div>
         <button onClick={onClose} className="w-full py-3.5 bg-green-600 hover:bg-green-500 active:scale-[0.98] text-white font-semibold rounded-2xl transition-all">Entendido</button>
       </div>
@@ -246,7 +273,7 @@ function ChargerCard({ charger, onStart, onReserve, onCancelReservation, loading
 }
 
 
-function ActiveSessionBanner({ session }: { session: ActiveSession }) {
+function ActiveSessionBanner({ session, onStop, stopping }: { session: ActiveSession; onStop: () => void; stopping: boolean }) {
   const timerStart = session.charging_started_at || session.started_at
   const [elapsed, setElapsed] = useState(0)
   useEffect(() => {
@@ -291,6 +318,13 @@ function ActiveSessionBanner({ session }: { session: ActiveSession }) {
           )}
         </div>
       </div>
+      {!session.charging_started_at && (
+        <p className="text-yellow-400/90 text-xs mt-3">Esperando que el cargador inicie… conecta el cable al vehículo.</p>
+      )}
+      <button onClick={onStop} disabled={stopping}
+        className="mt-3 w-full py-2.5 bg-red-600/90 hover:bg-red-500 disabled:opacity-60 text-white text-sm font-semibold rounded-xl transition-all">
+        {stopping ? 'Deteniendo…' : 'Detener carga'}
+      </button>
     </div>
   )
 }
@@ -331,6 +365,8 @@ function MobileContent() {
   const [startChargeModal, setStartChargeModal] = useState<Charger | null>(null)
   const [reservingCharger, setReservingCharger] = useState<string | null>(null)
   const [activeSession, setActiveSession] = useState<ActiveSession | null>(null)
+  const [stopping, setStopping] = useState(false)
+  const [summary, setSummary] = useState<ChargeSummary | null>(null)
   const [searchQuery, setSearchQuery] = useState('')
   const [showOnlyAvailable, setShowOnlyAvailable] = useState(false)
 
@@ -349,8 +385,9 @@ function MobileContent() {
       fetch('/api/wallet/balance', { headers: { Authorization: `Bearer ${session.access_token}` } })
         .then(r => r.json()).then(d => setBalance(Number(d.kwh_balance ?? 0))).catch(() => {})
       fetchReservations(session.access_token)
-          supabase.from('charging_sessions').select('charger_id, started_at, charging_started_at, expires_at, chargers(name)').eq('user_id', session.user.id).eq('status', 'active').maybeSingle().then(({ data }) => {
+          supabase.from('charging_sessions').select('id, charger_id, started_at, charging_started_at, expires_at, chargers(name)').eq('user_id', session.user.id).eq('status', 'active').maybeSingle().then(({ data }) => {
             if (data) setActiveSession({
+              id: data.id,
               charger_id: data.charger_id,
               charger_name: (data.chargers as any)?.name || data.charger_id,
               started_at: data.started_at || new Date().toISOString(),
@@ -391,6 +428,71 @@ function MobileContent() {
     setLoading(false)
   }
 
+  // Mientras hay carga activa: refrescar estado cada 10 s. Cuando termina (usuario, saldo agotado
+  // o el cargador la cierra) se muestra el resumen con los kWh reales y el saldo restante.
+  const activeId = activeSession?.id
+  const activeName = activeSession?.charger_name
+  const showSummaryFor = useCallback(async (sessionId: string, chargerName: string) => {
+    const { data: { session } } = await supabase.auth.getSession()
+    const { data: row } = await supabase.from('charging_sessions')
+      .select('status, energy_kwh, duration_seconds, stop_reason').eq('id', sessionId).maybeSingle()
+    let kwhBalance: number | null = null
+    if (session) {
+      try {
+        const d = await fetch('/api/wallet/balance', { headers: { Authorization: `Bearer ${session.access_token}` } }).then(r => r.json())
+        kwhBalance = Number(d.kwh_balance ?? 0)
+        setBalance(kwhBalance)
+      } catch {}
+    }
+    setActiveSession(null)
+    if (row && row.status === 'completed') {
+      setSummary({
+        chargerName,
+        energyKwh: Number(row.energy_kwh ?? 0),
+        durationSeconds: Number(row.duration_seconds ?? 0),
+        kwhBalance,
+        estimated: String(row.stop_reason || '').includes('estimad'),
+      })
+    }
+    fetchChargers()
+  }, [])
+
+  useEffect(() => {
+    if (!activeId) return
+    const iv = setInterval(async () => {
+      const { data } = await supabase.from('charging_sessions')
+        .select('status, charging_started_at').eq('id', activeId).maybeSingle()
+      if (!data) { setActiveSession(null); return }
+      if (data.status === 'active') {
+        if (data.charging_started_at) setActiveSession(s => s && s.id === activeId && !s.charging_started_at ? { ...s, charging_started_at: data.charging_started_at } : s)
+        return
+      }
+      clearInterval(iv)
+      showSummaryFor(activeId, activeName || '')
+    }, 10000)
+    return () => clearInterval(iv)
+  }, [activeId, activeName, showSummaryFor])
+
+  async function stopCharge() {
+    if (!activeSession || stopping) return
+    if (!window.confirm('¿Detener la carga ahora?')) return
+    setStopping(true)
+    try {
+      const { data: { session } } = await supabase.auth.getSession()
+      if (!session) { router.push('/mobile/login'); return }
+      const res = await fetch('/api/charging/user-stop', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${session.access_token}` },
+        body: JSON.stringify({ sessionId: activeSession.id }),
+      })
+      const data = await res.json().catch(() => ({}))
+      if (res.status === 404 && activeSession.id) { await showSummaryFor(activeSession.id, activeSession.charger_name); return }
+      if (!res.ok) { setToast({ msg: 'No se pudo detener la carga. Intenta de nuevo.', type: 'error' }); return }
+      await showSummaryFor(data.sessionId || activeSession.id, activeSession.charger_name)
+    } catch { setToast({ msg: 'Error de conexión.', type: 'error' }) }
+    finally { setStopping(false) }
+  }
+
   async function startCharge(chargerId: string, durationMinutes?: number | null) {
     setLoadingCharger(chargerId)
     setStartChargeModal(null)
@@ -415,6 +517,7 @@ function MobileContent() {
       }
       const now = new Date().toISOString()
       setActiveSession({
+        id: data.sessionId,
         charger_id: chargerId,
         charger_name: data.chargerName || chargerId,
         started_at: now,
@@ -495,6 +598,7 @@ function MobileContent() {
         />
       )}
       {receipt && <ReceiptModal receipt={receipt} onClose={() => setReceipt(null)} />}
+      {summary && <SummaryModal summary={summary} onClose={() => setSummary(null)} />}
       {reserveModal && (
         <ReserveModal charger={reserveModal} loading={reservingCharger === reserveModal.id}
           onConfirm={mins => createReservation(reserveModal, mins)}
@@ -561,6 +665,8 @@ function MobileContent() {
         </div>
       )}
 
+      {activeSession && <ActiveSessionBanner session={activeSession} onStop={stopCharge} stopping={stopping} />}
+
       {mapView && (
         <div className="mb-0">
           {mappableChargers.length > 0 ? (
@@ -583,7 +689,6 @@ function MobileContent() {
       )}
 
       {/* List view */}
-      {activeSession && <ActiveSessionBanner session={activeSession} />}
 
       {!mapView && (
         <div className="px-4 mb-3" role="search">

@@ -372,7 +372,7 @@ function WalletContent() {
       })
       const d = await res.json()
       if (!res.ok) { setToast({ msg: d.error || 'Código inválido', type: 'error' }); return }
-      setToast({ msg: `+$${d.amount.toFixed(2)} agregados a tu wallet 🎉`, type: 'success' })
+      setToast({ msg: `+${(Number(d.kwh ?? 0) || d.amount / pricePerKwh).toFixed(1)} kWh agregados a tu saldo 🎉`, type: 'success' })
       setVoucherCode('')
       loadData()
     } catch { setToast({ msg: 'Error de conexión', type: 'error' }) }
@@ -427,29 +427,29 @@ function WalletContent() {
         </div>
       )}
 
-      {/* Balance header - shows minutes as primary, dollars as secondary */}
+      {/* Saldo: energía (kWh) como valor principal; minutos solo como estimado. Nunca dinero. */}
       <div className="relative overflow-hidden px-4 pt-10 pb-8">
         <div className="absolute inset-0 bg-gradient-to-br from-green-700/40 via-green-800/20 to-transparent" />
         <div className="relative text-center">
-          <p className="text-green-400/80 text-sm font-medium uppercase tracking-widest mb-2">Tiempo disponible</p>
+          <p className="text-green-400/80 text-sm font-medium uppercase tracking-widest mb-2">Energía disponible</p>
           {loading
             ? <div className="h-14 w-40 bg-gray-700/50 rounded-xl animate-pulse mx-auto" />
             : (
               <div>
                 <p className="text-7xl font-bold text-white tracking-tight tabular-nums">
-                  {Math.floor(minutesRemaining)}
-                  <span className="text-3xl text-green-400 ml-2 font-semibold">min</span>
+                  {availableKwh.toFixed(1)}
+                  <span className="text-3xl text-green-400 ml-2 font-semibold">kWh</span>
                 </p>
-                <p className="text-gray-400 text-xs mt-2">{availableKwh.toFixed(1)} kWh de energía · tiempo estimado a {CHARGER_POWER_KW} kW</p>
+                <p className="text-gray-400 text-xs mt-2">≈ {Math.floor(minutesRemaining)} min de carga (estimado a {CHARGER_POWER_KW} kW; depende de tu vehículo)</p>
               </div>
             )
           }
           {!loading && balance !== null && (
             <div className="mt-4 inline-flex items-center gap-3 bg-gray-800/60 border border-gray-700/50 rounded-2xl px-5 py-3">
               <div className="text-center">
-                <p className="text-xs text-gray-500 uppercase tracking-wide mb-0.5">Energía</p>
+                <p className="text-xs text-gray-500 uppercase tracking-wide mb-0.5">Tiempo aprox.</p>
                 <p className="text-blue-400 font-bold text-lg">
-                  {minutesRemaining > 0 ? availableKwh.toFixed(1) + ' kWh' : '—'}
+                  {minutesRemaining > 0 ? '≈' + Math.floor(minutesRemaining) + ' min' : '—'}
                 </p>
                 <p className="text-gray-600 text-xs">a {CHARGER_POWER_KW} kW</p>
               </div>
@@ -519,7 +519,8 @@ function WalletContent() {
                 <button key={amt} onClick={() => handleRecharge(amt)} disabled={busy}
                   className="bg-gray-800 hover:bg-gray-700 active:scale-95 disabled:opacity-40 text-white font-bold py-3 rounded-xl text-sm transition-all border border-gray-700 hover:border-green-600 flex flex-col items-center gap-0.5">
                   <span>${amt}</span>
-                  <span className="text-gray-500 text-xs font-normal">{formatChargingTime(mins)}</span>
+                  <span className="text-gray-400 text-xs font-normal">{(amt / pricePerKwh).toFixed(1)} kWh</span>
+                  <span className="text-gray-600 text-[10px] font-normal">{formatChargingTime(mins)}</span>
                 </button>
               )
             })}
@@ -545,7 +546,7 @@ function WalletContent() {
           </div>
           {customAmount && customAmt >= 1 && (
             <p className="text-gray-500 text-xs mt-2 text-center">
-              Con ${customAmt.toFixed(2)} obtienes {formatChargingTime((customAmt / pricePerKwh / CHARGER_POWER_KW) * 60)} de carga
+              Con ${customAmt.toFixed(2)} obtienes {(customAmt / pricePerKwh).toFixed(1)} kWh ({formatChargingTime((customAmt / pricePerKwh / CHARGER_POWER_KW) * 60)} de carga estimada)
             </p>
           )}
         </div>

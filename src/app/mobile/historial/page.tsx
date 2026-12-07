@@ -7,14 +7,17 @@ import { BottomNav } from '../components/BottomNav'
 interface Session {
   id: string; started_at: string; ended_at: string | null
   energy_kwh: number | null; cost: number | null; status: string
+  duration_seconds?: number | null; charging_started_at?: string | null
   charger_id: string; charger_name?: string | null
 }
 
 const PAGE_SIZE = 20
 
-function duration(start: string, end: string | null) {
-  if (!end) return 'En curso'
-  const s = Math.floor((new Date(end).getTime() - new Date(start).getTime()) / 1000)
+function duration(r: Session) {
+  if (!r.ended_at) return 'En curso'
+  const s = r.duration_seconds != null
+    ? Math.round(r.duration_seconds)
+    : Math.floor((new Date(r.ended_at).getTime() - new Date(r.charging_started_at || r.started_at).getTime()) / 1000)
   if (s < 60) return `${s}s`
   const m = Math.floor(s / 60)
   if (m < 60) return `${m}m ${s % 60}s`
@@ -74,8 +77,9 @@ export default function HistorialPage() {
     </div>
   )
 
-  const totalKwh = sessions.reduce((s, r) => s + (r.energy_kwh || 0), 0)
-  const totalCost = sessions.reduce((s, r) => s + (r.cost || 0), 0)
+  // Al usuario no se le muestra dinero: solo energía (kWh). Las sesiones fallidas no suman.
+  const done = sessions.filter(r => r.status === 'completed')
+  const totalKwh = done.reduce((s, r) => s + (r.energy_kwh || 0), 0)
 
   return (
     <div className="min-h-screen" style={{ background: '#0f172a', paddingBottom: 'calc(6rem + env(safe-area-inset-bottom, 0px))' }}>
@@ -91,8 +95,8 @@ export default function HistorialPage() {
             <p className="text-gray-500 text-xs mt-0.5">kWh total</p>
           </div>
           <div className="bg-gray-900 border border-gray-800 rounded-2xl p-4 text-center">
-            <p className="text-2xl font-bold text-white">${totalCost.toFixed(2)}</p>
-            <p className="text-gray-500 text-xs mt-0.5">gastado</p>
+            <p className="text-2xl font-bold text-white">{done.length}</p>
+            <p className="text-gray-500 text-xs mt-0.5">cargas completadas</p>
           </div>
         </div>
       )}
@@ -111,16 +115,15 @@ export default function HistorialPage() {
                 <div className={`w-9 h-9 rounded-xl flex items-center justify-center text-base shrink-0 ${s.status === 'active' ? 'bg-yellow-900/40' : 'bg-green-900/30'}`}>⚡</div>
                 <div>
                   <p className="text-white text-sm font-semibold">{s.charger_name || s.charger_id}</p>
-                  <p className="text-gray-500 text-xs mt-0.5">{relDate(s.started_at)} · {duration(s.started_at, s.ended_at)}</p>
+                  <p className="text-gray-500 text-xs mt-0.5">{relDate(s.started_at)} · {s.status === 'failed' ? 'No se realizó' : duration(s)}</p>
                 </div>
               </div>
               <div className="text-right shrink-0 ml-2">
-                {s.status === 'active'
+                {s.status === 'active' || s.status === 'pending_ocpp'
                   ? <span className="text-xs font-semibold text-yellow-400 bg-yellow-900/30 px-2 py-0.5 rounded-full">En curso</span>
-                  : <>
-                      <p className="text-white text-sm font-bold">${(s.cost || 0).toFixed(2)}</p>
-                      <p className="text-gray-500 text-xs">{(s.energy_kwh || 0).toFixed(2)} kWh</p>
-                    </>
+                  : s.status === 'failed'
+                    ? <span className="text-xs text-gray-500">Sin consumo</span>
+                    : <p className="text-white text-sm font-bold">{(s.energy_kwh || 0).toFixed(2)} kWh</p>
                 }
               </div>
             </div>
