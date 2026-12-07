@@ -37,10 +37,10 @@ export async function GET(req: NextRequest) {
     const { data: legacyTransfers } = await supabase
       .from('transfer_requests').select('user_id, amount').eq('status', 'approved').lt('updated_at', LEGACY_CUTOFF).in('user_id', userIds)
     const { data: sessions } = await supabase
-      .from('charging_sessions').select('user_id, energy_kwh').eq('status', 'completed').in('user_id', userIds)
-    const summary = new Map<string, { paidUsd: number; bonusUsd: number; creditedKwh: number; consumedKwh: number }>()
+      .from('charging_sessions').select('user_id, energy_kwh, cost').eq('status', 'completed').in('user_id', userIds)
+    const summary = new Map<string, { paidUsd: number; bonusUsd: number; creditedKwh: number; consumedKwh: number; consumedUsd: number }>()
     const get = (id: string) => {
-      if (!summary.has(id)) summary.set(id, { paidUsd: 0, bonusUsd: 0, creditedKwh: 0, consumedKwh: 0 })
+      if (!summary.has(id)) summary.set(id, { paidUsd: 0, bonusUsd: 0, creditedKwh: 0, consumedKwh: 0, consumedUsd: 0 })
       return summary.get(id)!
     }
     for (const t of txs ?? []) {
@@ -58,7 +58,10 @@ export async function GET(req: NextRequest) {
       if (p.user_id) get(p.user_id).paidUsd += Number(p.amount ?? 0)
     }
     for (const c of sessions ?? []) {
-      if (c.user_id) get(c.user_id).consumedKwh += Number(c.energy_kwh ?? 0)
+      if (c.user_id) {
+        get(c.user_id).consumedKwh += Number(c.energy_kwh ?? 0)
+        get(c.user_id).consumedUsd += Number((c as any).cost ?? 0)
+      }
     }
 
     const profileMap = new Map((profiles ?? []).map((p: any) => [p.id, p]))
@@ -76,6 +79,7 @@ export async function GET(req: NextRequest) {
         bonus_usd: Math.round((summary.get(u.id)?.bonusUsd ?? 0) * 100) / 100,
         credited_kwh: Math.round((summary.get(u.id)?.creditedKwh ?? 0) * 1000) / 1000,
         consumed_kwh: Math.round((summary.get(u.id)?.consumedKwh ?? 0) * 1000) / 1000,
+        consumed_usd: Math.round((summary.get(u.id)?.consumedUsd ?? 0) * 100) / 100,
         role: profile.role ?? 'user',
         is_test: !!profile.is_test,
         created_at: u.created_at,

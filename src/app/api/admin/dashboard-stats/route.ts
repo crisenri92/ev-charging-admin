@@ -1,5 +1,6 @@
 import { NextRequest, NextResponse } from 'next/server'
 import { supabaseAdmin } from '@/lib/api-helpers'
+import { getReceipts } from '@/lib/finance/received'
 
 // GET /api/admin/dashboard-stats
 // charging_sessions tiene RLS (auth.uid() = user_id): desde el navegador del admin la
@@ -27,13 +28,16 @@ export async function GET(req: NextRequest) {
 
   const [monthRes, totalRes, activeRes] = await Promise.all([
     db.from('charging_sessions').select('user_id, energy_kwh, cost').eq('status', 'completed').gte('started_at', monthStart),
-    db.from('charging_sessions').select('user_id, energy_kwh').eq('status', 'completed'),
+    db.from('charging_sessions').select('user_id, energy_kwh, cost').eq('status', 'completed'),
     db.from('charging_sessions').select('charger_id').eq('status', 'active'),
   ])
   const err = monthRes.error || totalRes.error || activeRes.error
   if (err) return NextResponse.json({ error: err.message }, { status: 500 })
 
   const sum = (rows: any[] | null, k: string) => (rows ?? []).reduce((a, r) => a + Number(r[k] ?? 0), 0)
+  const receipts = await getReceipts(db, testIds)
+  const monthReceipts = receipts.filter(r => r.at >= monthStart)
+  const r2 = (n: number) => Math.round(n * 100) / 100
   return NextResponse.json({
     monthStart,
     monthKwh: Math.round(sum(real(monthRes.data), 'energy_kwh') * 1000) / 1000,
@@ -41,6 +45,10 @@ export async function GET(req: NextRequest) {
     monthSessions: real(monthRes.data).length,
     totalKwh: Math.round(sum(real(totalRes.data), 'energy_kwh') * 1000) / 1000,
     totalSessions: real(totalRes.data).length,
+    totalConsumedUsd: r2(sum(real(totalRes.data), 'cost')),
+    monthReceivedUsd: r2(monthReceipts.reduce((a, r) => a + r.amount, 0)),
+    monthReceipts: monthReceipts.length,
+    totalReceivedUsd: r2(receipts.reduce((a, r) => a + r.amount, 0)),
     activeChargerIds: [...new Set((activeRes.data ?? []).map((s: any) => s.charger_id))],
   })
 }
