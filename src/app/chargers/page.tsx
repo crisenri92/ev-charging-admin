@@ -191,17 +191,12 @@ export default function ChargersPage() {
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({ chargerId, action: 'remote-stop', payload: {} }),
       }).catch(() => {})
-      const { data: sessions } = await supabase
-        .from('charging_sessions')
-        .select('id')
-        .eq('charger_id', chargerId)
-        .eq('status', 'active')
-        .limit(1)
-      if (sessions && sessions.length > 0) {
-        await supabase
-          .from('charging_sessions')
-          .update({ status: 'completed', ended_at: new Date().toISOString(), stop_reason: 'AdminStop' })
-          .eq('id', sessions[0].id)
+      // Cierre y cobro en el servidor (RLS impide hacerlo desde el navegador)
+      const list = await fetch('/api/admin/sessions?limit=50', { cache: 'no-store' }).then(r => r.json()).catch(() => ({}))
+      const active = (list.sessions ?? []).find((s: any) => s.charger_id === chargerId && s.status === 'active' && !s.ended_at)
+      if (active) {
+        const res = await fetch(`/api/admin/sessions/${active.id}/force-stop`, { method: 'POST' })
+        if (!res.ok) throw new Error((await res.json().catch(() => ({}))).error || `Error ${res.status}`)
       }
       toast('Carga terminada')
       fetchChargers()

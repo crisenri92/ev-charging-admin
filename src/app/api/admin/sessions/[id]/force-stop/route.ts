@@ -9,6 +9,11 @@ const supabase = createClient(
 )
 
 async function requireAdminUser(req: NextRequest) {
+  // Panel admin (login con ADMIN_SECRET): cookie admin_token
+  const adminCookie = req.cookies.get('admin_token')?.value
+  if (adminCookie && process.env.ADMIN_SECRET && adminCookie === process.env.ADMIN_SECRET) {
+    return { id: 'admin-panel' } as { id: string }
+  }
   const token =
     req.headers.get('authorization')?.replace('Bearer ', '') ??
     req.cookies.get('sb-access-token')?.value ??
@@ -91,13 +96,13 @@ async function sendRemoteStop(chargerId: string): Promise<void> {
 
 export async function POST(
   req: NextRequest,
-  { params }: { params: { id: string } }
+  { params }: { params: Promise<{ id: string }> }
 ) {
   const adminUser = await requireAdminUser(req)
   if (!adminUser)
     return NextResponse.json({ error: 'Se requiere rol admin' }, { status: 403 })
 
-  const { id } = params
+  const { id } = await params
 
   // Fetch session to validate state and get balance/charger data
   const { data: session, error: fetchError } = await supabase

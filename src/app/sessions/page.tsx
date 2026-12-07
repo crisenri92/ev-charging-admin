@@ -86,11 +86,13 @@ setActiveLimit(effectiveLimit)
 
 const { data: { session: authSession } } = await supabase.auth.getSession()
 
-const sessionsPromise = supabase
-.from('charging_sessions')
-.select('*')
-.order('started_at', { ascending: false })
-.limit(effectiveLimit)
+// charging_sessions tiene RLS por usuario: la lista viene del servidor (service role)
+const sessionsPromise = fetch(`/api/admin/sessions?limit=${effectiveLimit}`, { cache: 'no-store' })
+.then(async res => {
+const json = await res.json().catch(() => ({}))
+return res.ok ? { data: json.sessions as Session[], error: null } : { data: null, error: json.error ?? res.status }
+})
+.catch((e: any) => ({ data: null, error: e?.message ?? 'error' }))
 
 const usersPromise = fetch('/api/admin/users', {
 headers: { Authorization: `Bearer ${authSession?.access_token}` }
@@ -105,7 +107,7 @@ setUserEmails(map)
 
 const [{ data, error }] = await Promise.all([sessionsPromise, usersPromise])
 
-if (error) setError('Tabla charging_sessions no encontrada. Créala en Supabase.')
+if (error) setError(`No se pudieron cargar las sesiones: ${error}`)
 else setSessions(data ?? [])
 setLoading(false)
 }
