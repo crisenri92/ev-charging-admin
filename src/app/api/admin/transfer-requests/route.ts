@@ -1,4 +1,5 @@
 import { NextRequest, NextResponse } from 'next/server'
+import { creditPurchase } from '@/lib/charging/wallet'
 import { createClient } from '@supabase/supabase-js'
 
 const supabase = createClient(
@@ -78,43 +79,14 @@ export async function PATCH(req: NextRequest) {
       const amount = Number(tr.amount)
       const userId = tr.user_id
 
-      const { data: current } = await supabase
-        .from('user_balances')
-        .select('balance, minutes_balance')
-        .eq('user_id', userId)
-        .single()
-
-      const balanceBefore = Number(current?.balance ?? 0)
-      const minutesBefore = parseInt(String(current?.minutes_balance ?? 0))
-      const balanceAfter = parseFloat((balanceBefore + amount).toFixed(2))
-
-      // Look up package minutes for this price
-      const { data: pkg } = await supabase
-        .from('minute_packages')
-        .select('minutes')
-        .eq('price_usd', amount)
-        .eq('active', true)
-        .single()
-      const minutesToAdd = pkg?.minutes ?? Math.round(amount * 10)
-      const minutesAfter = minutesBefore + minutesToAdd
-
-      const { error: balErr } = await supabase.from('user_balances').upsert(
-        { user_id: userId, balance: balanceAfter, minutes_balance: minutesAfter, currency: tr.currency || 'USD', updated_at: new Date().toISOString() },
-        { onConflict: 'user_id' }
-      )
-      if (balErr) return NextResponse.json({ error: 'Error acreditando saldo: ' + balErr.message }, { status: 500 })
-
-      await supabase.from('balance_transactions').insert({
-        user_id: userId,
-        amount,
-        type: 'recharge',
-        description: `Transferencia aprobada — ref: ${tr.reference_number || tr.id}`,
-        balance_before: balanceBefore,
-        balance_after: balanceAfter,
-        minutes_amount: minutesToAdd,
-        minutes_before: minutesBefore,
-        minutes_after: minutesAfter,
-      })
+      try {
+        await creditPurchase(supabase, userId, amount, {
+          type: 'recharge', // CHECK de la BD solo admite recharge|charge_deduction|manual_adjustment|refund
+          description: `Transferencia aprobada — ref: ${tr.reference_number || tr.id}`,
+        })
+      } catch (e) {
+        return NextResponse.json({ error: e instanceof Error ? e.message : 'Error acreditando saldo' }, { status: 500 })
+      }
     }
 
     return NextResponse.json({ ok: true, status, id })

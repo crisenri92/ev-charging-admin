@@ -1,4 +1,5 @@
 import { NextRequest, NextResponse } from 'next/server'
+import { creditPurchase } from '@/lib/charging/wallet'
 import { createClient } from '@supabase/supabase-js'
 
 const db = createClient(process.env.NEXT_PUBLIC_SUPABASE_URL!, process.env.SUPABASE_SERVICE_ROLE_KEY!)
@@ -45,17 +46,11 @@ export async function POST(req: NextRequest) {
   }
 
   // INSERT succeeded — safe to credit balance (only one request reaches here per user+voucher)
-  const { data: balanceRow } = await db.from('user_balances').select('balance').eq('user_id', user.id).single()
-  const currentBalance = balanceRow?.balance || 0
-  const newBalance = parseFloat((currentBalance + Number(voucher.amount)).toFixed(2))
-
-  await db.from('user_balances').upsert({ user_id: user.id, balance: newBalance }, { onConflict: 'user_id' })
-  await db.from('balance_transactions').insert({
-    user_id: user.id, amount: Number(voucher.amount), type: 'voucher',
+  const res = await creditPurchase(db, user.id, Number(voucher.amount), {
+    type: 'recharge', // CHECK de la BD no admite 'voucher'
     description: `Voucher canjeado: ${voucher.code}${voucher.description ? ' — ' + voucher.description : ''}`,
-    balance_after: newBalance, reference_id: voucher.id,
   })
   await db.from('vouchers').update({ uses_count: voucher.uses_count + 1 }).eq('id', voucher.id)
 
-  return NextResponse.json({ ok: true, amount: Number(voucher.amount), newBalance, description: voucher.description })
+  return NextResponse.json({ ok: true, kwh: res.kwhDelta, kwhBalance: res.kwhAfter, description: voucher.description })
 }

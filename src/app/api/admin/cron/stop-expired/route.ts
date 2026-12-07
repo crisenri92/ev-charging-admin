@@ -9,6 +9,7 @@
  */
 
 import { NextRequest, NextResponse } from 'next/server'
+import { closeAndBillSession } from '@/lib/charging/close-session'
 import { createClient } from '@supabase/supabase-js'
 
 function supabaseAdmin() {
@@ -96,7 +97,7 @@ export async function GET(req: NextRequest) {
   // Buscar sesiones activas que ya expiraron
   const { data: expiredSessions, error } = await supabase
     .from('charging_sessions')
-    .select('id, charger_id, user_id, expires_at')
+    .select('id, charger_id, charger_name, user_id, expires_at, started_at, charging_started_at, created_at, meter_start')
     .eq('status', 'active')
     .is('ended_at', null)
     .not('expires_at', 'is', null)
@@ -120,20 +121,13 @@ export async function GET(req: NextRequest) {
       // 1. Enviar RemoteStopTransaction al cargador físico
       await sendRemoteStop(session.charger_id, supabase)
 
-      // 2. Cerrar sesión en DB
-      await supabase
-        .from('charging_sessions')
-        .update({
-          status: 'completed',
-          ended_at: now,
-        })
-        .eq('id', session.id)
-
-      // 3. Restaurar estado del cargador
-      await supabase
-        .from('chargers')
-        .update({ status: 'Available' })
-        .eq('id', session.charger_id)
+      // 2. El cobro real lo hace /api/charging/stop cuando el cargador reporta StopTransaction
+      //    (con kWh medidos). Solo si pasaron 15 min sin respuesta del cargador se cierra aquí,
+      //    estimando la energía por tiempo a potencia nominal.
+      const overdueMs = Date.now() - new Date(session.expires_at).getTime()
+      if (overdueMs > 15 * 60 * 1000) {
+        await closeAndBillSession(supabase, session, { reason: 'ExpiredNoStopTransaction', estimateIfNoMeter: true })
+      }
 
       results.push({ id: session.id, charger_id: session.charger_id, status: 'stopped' })
       console.log(`[stop-expired] Sesión ${session.id} (${session.charger_id}) cerrada automáticamente`)

@@ -35,8 +35,8 @@ export async function GET(req: NextRequest) {
       return {
         id: u.id,
         email: u.email,
-        balance: bal.balance ?? 0,
-        currency: bal.currency ?? 'USD',
+        balance: Number(bal.kwh_balance ?? 0),
+        currency: 'kWh',
         role: profile.role ?? 'user',
         created_at: u.created_at,
         last_sign_in_at: u.last_sign_in_at,

@@ -1,5 +1,6 @@
 // src/app/api/wallet/balance/route.ts
 import { NextRequest, NextResponse } from 'next/server'
+import { kwhToEstimatedMinutes } from '@/lib/billing'
 import { createClient } from '@supabase/supabase-js'
 import { cookies } from 'next/headers'
 
@@ -19,13 +20,13 @@ export async function GET(req: NextRequest) {
 
   const { data } = await supabase
     .from('user_balances')
-    .select('balance, currency, minutes_balance')
+    .select('kwh_balance')
     .eq('user_id', user.id)
     .single()
 
   return NextResponse.json({
-    balance: data?.balance || 0,
-    currency: data?.currency || 'USD',
-    minutes_balance: data?.minutes_balance || 0,
+    // Saldo de energía prepagada. No se expone dinero al usuario.
+    kwh_balance: Number(data?.kwh_balance || 0),
+    estimated_minutes: kwhToEstimatedMinutes(Number(data?.kwh_balance || 0)),
   })
 }

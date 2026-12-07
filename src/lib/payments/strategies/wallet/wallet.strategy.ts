@@ -4,6 +4,7 @@
  */
 
 import { createClient } from '@supabase/supabase-js';
+import { PRICE_PER_KWH } from '@/lib/billing';
 import { IPaymentStrategy } from '../../core/payment-strategy.interface';
 import {
   PaymentProvider,
@@ -70,7 +71,7 @@ export class WalletPaymentStrategy implements IPaymentStrategy {
       // Verificar saldo disponible
       const { data: balanceRow, error } = await this.supabase
         .from('user_balances')
-        .select('balance')
+        .select('kwh_balance')
         .eq('user_id', userId)
         .single();
 
@@ -87,7 +88,8 @@ export class WalletPaymentStrategy implements IPaymentStrategy {
         };
       }
 
-      const balance = balanceRow?.balance || 0;
+      // Saldo de energía expresado en USD a la tarifa vigente, solo para comparar con el monto pedido
+      const balance = Number(balanceRow?.kwh_balance || 0) * PRICE_PER_KWH;
 
       // Validar saldo suficiente
       if (balance < request.amount) {
@@ -98,7 +100,7 @@ export class WalletPaymentStrategy implements IPaymentStrategy {
           context: request.metadata.context,
           status: PaymentStatus.FAILED,
           amount: request.amount,
-          error: `Saldo insuficiente. Disponible: $${balance.toFixed(2)}, Requerido: $${request.amount.toFixed(2)}`,
+          error: 'Saldo de energía insuficiente',
         };
       }
 

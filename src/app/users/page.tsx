@@ -182,7 +182,7 @@ export default function UsersPage() {
                       </div>
                     </td>
                     <td className="px-4 py-3 text-green-400 font-medium">
-                      ${Number(u.balance).toFixed(2)} {u.currency}
+                      {Number(u.balance).toFixed(1)} kWh
                     </td>
                     <td className="px-4 py-3">
                       <span className={`text-xs px-2 py-1 rounded-full ${u.role === 'admin' ? 'bg-purple-500/20 text-purple-400' : 'bg-gray-500/20 text-gray-400'}`}>
@@ -220,7 +220,7 @@ export default function UsersPage() {
                   </div>
                 </div>
                 <div className="flex items-center justify-between mb-3">
-                  <span className="text-green-400 font-semibold text-sm">${Number(u.balance).toFixed(2)} {u.currency}</span>
+                  <span className="text-green-400 font-semibold text-sm">{Number(u.balance).toFixed(1)} kWh</span>
                   <span className={`text-xs px-2 py-1 rounded-full ${u.role === 'admin' ? 'bg-purple-500/20 text-purple-400' : 'bg-gray-500/20 text-gray-400'}`}>
                     {u.role}
                   </span>
@@ -264,7 +264,7 @@ export default function UsersPage() {
                   </select>
                 </div>
                 <div>
-                  <label className="text-xs text-gray-400 block mb-1">Monto (USD)</label>
+                  <label className="text-xs text-gray-400 block mb-1">Energía (kWh)</label>
                   <input type="number" value={balanceAmount} onChange={e => setBalanceAmount(e.target.value)} min="0" step="0.01"
                     className="w-full bg-gray-800 border border-gray-700 rounded px-3 py-2 text-white text-sm" placeholder="0.00" />
                 </div>
@@ -273,7 +273,7 @@ export default function UsersPage() {
                   <input type="text" value={balanceReason} onChange={e => setBalanceReason(e.target.value)}
                     className="w-full bg-gray-800 border border-gray-700 rounded px-3 py-2 text-white text-sm" placeholder="Ajuste manual..." />
                 </div>
-                <p className="text-xs text-gray-500">Saldo actual: ${Number(selected.balance).toFixed(2)}</p>
+                <p className="text-xs text-gray-500">Saldo actual: {Number(selected.balance).toFixed(1)} kWh · $1 = {(1 / 0.15).toFixed(2)} kWh</p>
               </div>
             )}
 
