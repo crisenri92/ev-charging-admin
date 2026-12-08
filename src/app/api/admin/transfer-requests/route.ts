@@ -1,6 +1,7 @@
 import { NextRequest, NextResponse } from 'next/server'
 import { creditPurchase } from '@/lib/charging/wallet'
 import { signedReceiptUrl } from '@/lib/receipts'
+import { getUserEmails } from '@/lib/user-emails'
 import { createClient } from '@supabase/supabase-js'
 
 const supabase = createClient(
@@ -35,8 +36,10 @@ export async function GET(req: NextRequest) {
   if (error) return NextResponse.json({ error: error.message }, { status: 500 })
 
   // El bucket es privado: se entregan URLs firmadas temporales
+  const emails = await getUserEmails(supabase)
   const withUrls = await Promise.all((data ?? []).map(async tr => ({
     ...tr,
+    email: emails.get(tr.user_id) ?? null,
     receipt_url: await signedReceiptUrl(supabase, tr.receipt_url),
   })))
   return NextResponse.json({ transfer_requests: withUrls })
@@ -75,7 +78,13 @@ export async function PATCH(req: NextRequest) {
     // Cambio de estado atómico: solo si sigue 'pending' (evita doble acreditación por doble clic)
     const { data: updated, error: updateErr } = await supabase
       .from('transfer_requests')
-      .update({ status, admin_notes: admin_notes || null, updated_at: new Date().toISOString() })
+      .update({
+        status,
+        // Se conserva la nota de la IA y se agrega la del admin (antes se borraba)
+        admin_notes: [tr.admin_notes, admin_notes ? `Admin: ${admin_notes}` : `${status === 'approved' ? 'Aprobada' : 'Rechazada'} manualmente por el admin.`]
+          .filter(Boolean).join(' | '),
+        updated_at: new Date().toISOString(),
+      })
       .eq('id', id)
       .eq('status', 'pending')
       .select('id')
