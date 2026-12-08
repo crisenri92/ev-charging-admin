@@ -11,7 +11,7 @@ export const runtime = 'nodejs'
  * { amount, reference_number, sender_name }
  */
 export async function POST(req: NextRequest) {
-  // Auth: Bearer token del usuario mÃ³vil
+  // Auth: Bearer token del usuario móvil
   const authHeader = req.headers.get('authorization')
   if (!authHeader?.startsWith('Bearer ')) {
     return NextResponse.json({ error: 'Unauthorized' }, { status: 401 })
@@ -55,16 +55,16 @@ export async function POST(req: NextRequest) {
 
   const prompt = `Extrae los datos del siguiente comprobante de transferencia bancaria.
 
-Responde ÃNICAMENTE con este JSON (sin markdown, sin texto adicional):
+Responde ÚNICAMENTE con este JSON (sin markdown, sin texto adicional):
 {
   "amount": 150.00,
   "reference_number": "123456789012",
-  "sender_name": "Juan PÃ©rez GarcÃ­a"
+  "sender_name": "Juan Pérez García"
 }
 
 Reglas:
-- amount: el monto numÃ©rico de la transferencia (nÃºmero sin sÃ­mbolos). Si no encuentras: null
-- reference_number: nÃºmero de folio, referencia o comprobante (string). Si no encuentras: null
+- amount: el monto numérico de la transferencia (número sin símbolos). Si no encuentras: null
+- reference_number: número de folio, referencia o comprobante (string). Si no encuentras: null
 - sender_name: nombre del titular o remitente si aparece (string). Si no encuentras: null`
 
   const response = await fetch('https://api.anthropic.com/v1/messages', {

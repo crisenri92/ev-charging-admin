@@ -116,7 +116,7 @@ export default function AccountPage() {
         {[
           { label: '⚡ Mis cargas', href: '/mobile/historial' },
           { label: '💳 Mi Wallet', href: '/wallet' },
-          { label: '🔑 Cambiar contraseña', href: '/mobile/forgot-password' },
+          { label: '🔑 Mi perfil y contraseña', href: '/mobile/profile' },
         ].map(link => (
           <button key={link.href} onClick={() => router.push(link.href)}
             className="w-full flex items-center justify-between px-4 py-3.5 border-b border-gray-800 last:border-0 hover:bg-gray-800 text-left">
