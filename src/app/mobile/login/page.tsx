@@ -39,7 +39,14 @@ return
 }
 router.push('/mobile')
 } catch (err: any) {
-setError(err.message || 'Error al iniciar sesión')
+const m = String(err?.message || '')
+setError(
+  /invalid login credentials/i.test(m) ? 'Correo o contraseña incorrectos'
+  : /email not confirmed/i.test(m) ? 'Aún no confirmas tu correo. Revisa tu bandeja de entrada (y spam).'
+  : /rate limit|too many/i.test(m) ? 'Demasiados intentos. Espera un minuto.'
+  : /network|fetch/i.test(m) ? 'Sin conexión. Intenta de nuevo.'
+  : 'No se pudo iniciar sesión. Intenta de nuevo.'
+)
 } finally {
 setLoading(false)
 }

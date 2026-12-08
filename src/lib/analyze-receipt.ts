@@ -62,6 +62,8 @@ Busca:
 4. Estado de la operación: debe decir "exitosa", "completada", "aplicada" o equivalente — NO "pendiente" o "rechazada"
 5. Coherencia interna: el monto en números debe coincidir con el monto en letras si aparece
 
+El ordenante puede ser cualquier persona (incluso el mismo titular de la cuenta destino); no bajes confidence por eso.
+
 IMPORTANTE sobre la fecha: los bancos de Ecuador fechan las transferencias hechas en fin de semana o feriado con el SIGUIENTE día hábil, así que la fecha puede parecer posterior al pago. NO uses la fecha como motivo para invalidar el comprobante ni para bajar confidence. Solo extráela; el sistema la valida aparte.
 
 Responde ÚNICAMENTE con este JSON exacto (sin markdown, sin explicación adicional):

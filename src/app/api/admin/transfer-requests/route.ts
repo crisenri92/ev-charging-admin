@@ -102,6 +102,18 @@ export async function PATCH(req: NextRequest) {
       }
     }
 
+    // Aviso al usuario (no bloqueante)
+    try {
+      const appUrl = process.env.NEXT_PUBLIC_APP_URL || 'https://recargat.app'
+      await fetch(`${appUrl}/api/push/send`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${process.env.ADMIN_SECRET}` },
+        body: JSON.stringify(status === 'approved'
+          ? { userId: tr.user_id, title: '✅ Recarga acreditada', body: 'Tu transferencia fue aprobada y la energía ya está en tu saldo.', url: '/wallet' }
+          : { userId: tr.user_id, title: 'Transferencia no aprobada', body: admin_notes ? String(admin_notes).slice(0, 120) : 'Revisa el comprobante y vuelve a intentarlo.', url: '/wallet' }),
+      })
+    } catch {}
+
     return NextResponse.json({ ok: true, status, id })
   } catch (e: any) {
     return NextResponse.json({ error: e.message }, { status: 500 })

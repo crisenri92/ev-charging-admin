@@ -123,13 +123,24 @@ export async function POST(req: NextRequest) {
             updated_at: new Date().toISOString(),
           })
           .eq('id', tr.id)
+      } else {
+        // Revisión manual: guardar el motivo para que el admin sepa qué revisar
+        await db
+          .from('transfer_requests')
+          .update({
+            admin_notes: `Revisión manual. Banco: ${analysis.bank_detected || 'N/A'}. Beneficiario: ${analysis.beneficiary_ok ? 'OK' : 'NO verificado'} (cuenta ${analysis.beneficiary_account_detected ?? 'N/A'}, nombre ${analysis.beneficiary_name_detected ?? 'N/A'}). Confianza: ${Math.round(analysis.confidence * 100)}%. ${analysis.reason}`,
+          })
+          .eq('id', tr.id)
       }
-      // If 'pending', leave as is for manual admin review
 
     } catch (analysisErr: any) {
       // If analysis fails, keep request as pending for manual review
       console.error('[TransferRequest] Error en análisis IA:', analysisErr.message)
       Sentry.captureException(analysisErr, { tags: { feature: 'transfer-receipt' } })
+      await db
+        .from('transfer_requests')
+        .update({ admin_notes: `Revisión manual: el análisis automático falló (${String(analysisErr?.message ?? analysisErr).slice(0, 200)})` })
+        .eq('id', tr.id)
     }
   }
 

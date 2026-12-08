@@ -66,6 +66,7 @@ function WalletContent() {
   const router = useRouter()
   const [balance, setBalance] = useState<number | null>(null)
   const [transactions, setTransactions] = useState<Transaction[]>([])
+  const [myTransfers, setMyTransfers] = useState<{ id: string; amount: number; status: string; created_at: string }[]>([])
   const [loading, setLoading] = useState(true)
   const [recharging, setRecharging] = useState(false)
   const [waitingPayment, setWaitingPayment] = useState(false)
@@ -109,14 +110,20 @@ function WalletContent() {
     const token = await getToken()
     if (!token) { router.push('/mobile/login'); return }
     const headers: Record<string, string> = { Authorization: 'Bearer ' + token }
-    const [balRes, histRes] = await Promise.all([
+    const [balRes, histRes, trRes] = await Promise.all([
       fetch('/api/wallet/balance', { headers }),
       fetch('/api/wallet/history', { headers }),
+      fetch('/api/transfer-requests', { headers }).catch(() => null),
     ])
     const { kwh_balance: balance } = await balRes.json()
     const { transactions } = await histRes.json()
+    const trJson = trRes && trRes.ok ? await trRes.json() : { transfer_requests: [] }
     setBalance(balance ?? 0)
     setTransactions(transactions || [])
+    // Solo las de los últimos 7 días que siguen pendientes o fueron rechazadas (las aprobadas ya salen en movimientos)
+    const weekAgo = Date.now() - 7 * 86400_000
+    setMyTransfers((trJson.transfer_requests || []).filter((t: { status: string; created_at: string }) =>
+      t.status !== 'approved' && new Date(t.created_at).getTime() > weekAgo))
     setLoading(false)
   }, [router])
 
@@ -326,6 +333,24 @@ function WalletContent() {
     } finally {
       setOcrLoading(false)
     }
+  }
+
+  // Texto del movimiento para el usuario: sin montos en dinero ni etiquetas internas.
+  function txLabel(t: Transaction): string {
+    const d = String(t.description || '')
+    const credit = (t.kwh_amount ?? t.amount) > 0
+    if (credit) {
+      if (/voucher/i.test(d)) return 'Código canjeado'
+      if (/transferencia/i.test(d)) return 'Recarga por transferencia'
+      if (/deuna/i.test(d)) return 'Recarga con DEUNA'
+      if (/stripe|tarjeta/i.test(d)) return 'Recarga con tarjeta'
+      if (t.type === 'refund') return 'Devolución de energía'
+      if (t.type === 'manual_adjustment') return 'Ajuste de saldo'
+      return 'Recarga'
+    }
+    if (t.type === 'manual_adjustment') return 'Ajuste de saldo'
+    const clean = d.replace(/\[TEST\]\s*/g, '').replace(/\s*[—-]?\s*\$\s?[\d.,]+(\s*USD)?/gi, '').replace(/\s*→.*$/, '').trim()
+    return clean || 'Carga eléctrica'
   }
 
   function txIcon(type: string, amount: number) {
@@ -732,6 +757,30 @@ function WalletContent() {
         </div>
       </div>
 
+      {/* Transferencias en revisión / rechazadas */}
+      {myTransfers.length > 0 && (
+        <div className="px-4 mb-4">
+          <p className="text-xs font-semibold text-gray-400 uppercase tracking-wide mb-3">Transferencias enviadas</p>
+          <div className="bg-gray-900 rounded-2xl overflow-hidden divide-y divide-gray-800">
+            {myTransfers.map(t => (
+              <div key={t.id} className="flex items-center gap-3 px-4 py-3">
+                <span className="text-xl w-8 text-center flex-shrink-0">🏦</span>
+                <div className="flex-1 min-w-0">
+                  <p className="text-white text-sm">Recarga por transferencia</p>
+                  <p className="text-gray-500 text-xs">{formatDate(t.created_at)}</p>
+                </div>
+                <span className={`text-xs font-semibold px-2 py-1 rounded-full ${t.status === 'pending' ? 'bg-yellow-500/15 text-yellow-400' : 'bg-red-500/15 text-red-400'}`}>
+                  {t.status === 'pending' ? 'En revisión' : 'No aprobada'}
+                </span>
+              </div>
+            ))}
+          </div>
+          {myTransfers.some(t => t.status === 'pending') && (
+            <p className="text-gray-600 text-xs mt-2">La revisamos manualmente y te avisaremos cuando se acredite.</p>
+          )}
+        </div>
+      )}
+
       {/* History */}
       <div className="px-4">
         <p className="text-xs font-semibold text-gray-400 uppercase tracking-wide mb-3">Movimientos recientes</p>
@@ -750,7 +799,7 @@ function WalletContent() {
                 <div key={t.id} className="flex items-center gap-3 px-4 py-3">
                   <span className="text-xl w-8 text-center flex-shrink-0">{txIcon(t.type, t.amount)}</span>
                   <div className="flex-1 min-w-0">
-                    <p className="text-white text-sm truncate">{t.description || (t.amount > 0 ? 'Recarga' : 'Carga eléctrica')}</p>
+                    <p className="text-white text-sm truncate">{txLabel(t)}</p>
                     <p className="text-gray-500 text-xs">{formatDate(t.created_at)}</p>
                   </div>
                   <div className="text-right flex-shrink-0">

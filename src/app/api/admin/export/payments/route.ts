@@ -1,10 +1,12 @@
 import { NextRequest, NextResponse } from 'next/server'
 import { createClient } from '@supabase/supabase-js'
 import { isAdminRequest } from '@/lib/admin-auth'
+import { toCsv, csvResponseHeaders, ecuadorDateTime } from '@/lib/csv'
+import { getUserEmails } from '@/lib/user-emails'
 
 const supabase = createClient(process.env.NEXT_PUBLIC_SUPABASE_URL!, process.env.SUPABASE_SERVICE_ROLE_KEY!)
 
-// M-8: Support date range filtering and paginate to avoid silent truncation
+// Movimientos de saldo (recargas, consumos, ajustes). Filtros opcionales ?from=&to= (ISO).
 export async function GET(req: NextRequest) {
   if (!isAdminRequest(req)) return NextResponse.json({ error: 'No autorizado' }, { status: 401 })
 
@@ -14,41 +16,40 @@ export async function GET(req: NextRequest) {
 
   const PAGE_SIZE = 1000
   const MAX_ROWS = 50_000
-  let allTxns: any[] = []
-  let page = 0
-  let hasMore = true
-
-  while (hasMore && allTxns.length < MAX_ROWS) {
+  const all: Record<string, unknown>[] = []
+  for (let page = 0; all.length < MAX_ROWS; page++) {
     let query = supabase
       .from('balance_transactions')
-      .select('id, user_id, amount, type, description, balance_after, created_at, reference_id')
+      .select('id, user_id, type, description, amount, kwh_amount, kwh_before, kwh_after, charging_session_id, created_at')
       .order('created_at', { ascending: false })
       .range(page * PAGE_SIZE, (page + 1) * PAGE_SIZE - 1)
-
     if (from) query = query.gte('created_at', from)
     if (to) query = query.lte('created_at', to)
-
     const { data, error } = await query
-    if (error || !data?.length) { hasMore = false; break }
-    allTxns.push(...data)
-    hasMore = data.length === PAGE_SIZE
-    page++
+    if (error) return NextResponse.json({ error: error.message }, { status: 500 })
+    if (!data?.length) break
+    all.push(...data)
+    if (data.length < PAGE_SIZE) break
   }
 
-  const truncated = allTxns.length >= MAX_ROWS
-  const header = 'ID,Usuario,Monto,Tipo,Descripción,Saldo después,Fecha,Referencia\n'
-  const rows = allTxns.map(t =>
-    `"${t.id}","${t.user_id}","${t.amount}","${t.type}","${t.description || ''}","${t.balance_after ?? ''}","${t.created_at}","${t.reference_id || ''}"`
-  ).join('\n')
+  const emails = await getUserEmails(supabase)
+  const csv = toCsv(
+    ['Fecha (Ecuador)', 'Email', 'Tipo', 'Descripción', 'kWh', 'kWh antes', 'kWh después', 'USD', 'Sesión', 'ID'],
+    all.map(t => [
+      ecuadorDateTime(t.created_at as string),
+      emails.get(t.user_id as string) ?? t.user_id,
+      t.type,
+      t.description,
+      t.kwh_amount == null ? null : Number(t.kwh_amount),
+      t.kwh_before == null ? null : Number(t.kwh_before),
+      t.kwh_after == null ? null : Number(t.kwh_after),
+      Number(t.amount ?? 0),
+      t.charging_session_id,
+      t.id,
+    ])
+  )
 
-  const responseHeaders: Record<string, string> = {
-    'Content-Type': 'text/csv; charset=utf-8',
-    'Content-Disposition': `attachment; filename="pagos_${new Date().toISOString().split('T')[0]}.csv"`,
-  }
-  if (truncated) {
-    responseHeaders['X-Export-Truncated'] = 'true'
-    responseHeaders['X-Export-Warning'] = `Results limited to ${MAX_ROWS} rows. Use ?from=&to= date filters to export specific ranges.`
-  }
-
-  return new NextResponse(header + rows, { headers: responseHeaders })
+  const headers = csvResponseHeaders(`movimientos_${new Date().toISOString().split('T')[0]}.csv`)
+  if (all.length >= MAX_ROWS) headers['X-Export-Truncated'] = 'true'
+  return new NextResponse(csv, { headers })
 }

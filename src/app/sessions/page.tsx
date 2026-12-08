@@ -4,8 +4,8 @@ import { useSearchParams } from 'next/navigation'
 import { supabase } from '@/lib/supabase'
 
 async function downloadCSV(endpoint: string, filename: string) {
-const { data: { session } } = await supabase.auth.getSession()
-const res = await fetch(endpoint, { headers: { Authorization: `Bearer ${session?.access_token}` } })
+const res = await fetch(endpoint, { cache: 'no-store' })
+if (!res.ok) { alert(res.status === 401 ? 'Tu sesión de admin expiró. Vuelve a iniciar sesión.' : 'No se pudo generar el CSV (' + res.status + ')'); return }
 const blob = await res.blob()
 const url = URL.createObjectURL(blob)
 const a = document.createElement('a'); a.href = url; a.download = filename; a.click()
@@ -156,8 +156,8 @@ return (
 </p>
 </div>
 <div className="flex gap-2">
-<button onClick={() => downloadCSV('/api/admin/export/sesiones.csv', 'sesiones.csv')} className="px-3 py-2 bg-blue-600 hover:bg-blue-500 text-white text-sm rounded-lg font-medium">⬇ Sesiones CSV</button>
-<button onClick={() => downloadCSV('/api/admin/export/payments', 'pagos.csv')} className="px-3 py-2 bg-green-600 hover:bg-green-500 text-white text-sm rounded-lg font-medium">⬇ Pagos CSV</button>
+<button onClick={() => downloadCSV('/api/admin/export/sessions', 'sesiones.csv')} className="px-3 py-2 bg-blue-600 hover:bg-blue-500 text-white text-sm rounded-lg font-medium">⬇ Sesiones CSV</button>
+<button onClick={() => downloadCSV('/api/admin/export/payments', 'movimientos.csv')} className="px-3 py-2 bg-green-600 hover:bg-green-500 text-white text-sm rounded-lg font-medium">⬇ Movimientos CSV</button>
 </div>
 </div>
 </div>
