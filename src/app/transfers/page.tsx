@@ -8,13 +8,23 @@ interface TransferRequest {
   amount: number
   status: 'pending' | 'approved' | 'rejected'
   receipt_url: string | null
-  notes: string | null
+  reference_number: string | null
+  admin_notes: string | null
+  email: string | null
   created_at: string
   updated_at: string
-  ai_confidence: number | null
-  ai_reason: string | null
-  ai_bank_detected: string | null
-  profiles?: { email: string } | null
+}
+
+const PRICE_PER_KWH = 0.15
+
+/** La nota guardada trae 'Confianza: 80%'; se extrae para mostrarla aparte. */
+function parseConfidence(notes: string | null): number | null {
+  const m = notes?.match(/Confianza:\s*(\d{1,3})\s*%/i)
+  return m ? Number(m[1]) / 100 : null
+}
+
+function fmtDate(iso: string) {
+  return new Date(iso).toLocaleString('es-EC', { timeZone: 'America/Guayaquil', dateStyle: 'short', timeStyle: 'short' })
 }
 
 export default function TransfersPage() {
@@ -44,12 +54,15 @@ export default function TransfersPage() {
   useEffect(() => { loadTransfers() }, [filter])
 
   async function handleAction(id: string, action: 'approved' | 'rejected') {
+    // Al rechazar, el motivo se le envía al usuario en el aviso push
+    const note = action === 'rejected' ? (prompt('Motivo del rechazo (lo verá el usuario):') ?? null) : null
+    if (action === 'rejected' && note === null) return
     setActionLoading(id + action)
     try {
       const res = await fetch('/api/admin/transfer-requests', {
         method: 'PATCH',
         headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ id, status: action })
+        body: JSON.stringify({ id, status: action, admin_notes: note || undefined })
       })
       const data = await res.json()
       if (!res.ok) throw new Error(data.error || 'Error al actualizar')
@@ -80,7 +93,7 @@ export default function TransfersPage() {
   }
 
   const confidenceBadge = (confidence: number | null) => {
-    if (confidence === null) return null
+    if (confidence == null || Number.isNaN(confidence)) return null
     const pct = Math.round(confidence * 100)
     const color = confidence >= 0.85 ? 'text-green-600' : confidence >= 0.6 ? 'text-yellow-600' : 'text-red-600'
     return <span className={`text-xs font-medium ${color}`}>{pct}% confianza IA</span>
@@ -90,8 +103,8 @@ export default function TransfersPage() {
     <div className="p-6 max-w-6xl mx-auto">
       <div className="mb-6 flex items-center justify-between">
         <div>
-          <h1 className="text-2xl font-bold text-gray-900">Solicitudes de Transferencia</h1>
-          <p className="text-sm text-gray-500 mt-1">Revisa y gestiona comprobantes de recarga</p>
+          <h1 className="text-2xl font-bold text-white">Solicitudes de Transferencia</h1>
+          <p className="text-sm text-gray-400 mt-1">Revisa y gestiona comprobantes de recarga</p>
         </div>
         <button onClick={loadTransfers} className="px-4 py-2 bg-gray-100 text-gray-700 rounded hover:bg-gray-200 text-sm">
           Actualizar
@@ -125,20 +138,22 @@ export default function TransfersPage() {
                   <div className="flex items-center gap-3 mb-2 flex-wrap">
                     {statusBadge(tr.status)}
                     <span className="text-lg font-bold text-gray-900">
-                      {tr.amount.toLocaleString('es-MX', { minimumFractionDigits: 2 })} MXN
+                      ${Number(tr.amount).toFixed(2)} USD
                     </span>
-                    {confidenceBadge(tr.ai_confidence)}
+                    <span className="text-sm text-gray-500">= {(Number(tr.amount) / PRICE_PER_KWH).toFixed(2)} kWh</span>
+                    {confidenceBadge(parseConfidence(tr.admin_notes))}
                   </div>
                   <div className="text-sm text-gray-600 space-y-1">
-                    <p><span className="font-medium">Usuario:</span> {tr.profiles?.email || tr.user_id}</p>
-                    <p><span className="font-medium">Fecha:</span> {new Date(tr.created_at).toLocaleString('es-MX')}</p>
-                    {tr.ai_bank_detected && <p><span className="font-medium">Banco:</span> {tr.ai_bank_detected}</p>}
-                    {tr.ai_reason && (
-                      <p className="text-xs text-gray-500 mt-1 bg-gray-50 p-2 rounded">
-                        <span className="font-medium">IA:</span> {tr.ai_reason}
+                    <p><span className="font-medium">Usuario:</span> {tr.email || tr.user_id}</p>
+                    <p><span className="font-medium">Fecha:</span> {fmtDate(tr.created_at)}</p>
+                    {tr.reference_number && <p><span className="font-medium">Comprobante N.º:</span> {tr.reference_number}</p>}
+                    {tr.admin_notes ? (
+                      <p className="text-xs text-gray-700 mt-1 bg-gray-50 p-2 rounded whitespace-pre-wrap">
+                        <span className="font-medium">Motivo / notas:</span> {tr.admin_notes}
                       </p>
+                    ) : (
+                      <p className="text-xs text-gray-400 mt-1">Sin motivo guardado.</p>
                     )}
-                    {tr.notes && <p><span className="font-medium">Notas:</span> {tr.notes}</p>}
                   </div>
                 </div>
                 {tr.receipt_url && (

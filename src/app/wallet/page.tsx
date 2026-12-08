@@ -91,6 +91,7 @@ function WalletContent() {
   const [ocrError, setOcrError] = useState<string | null>(null)
   const [copiedField, setCopiedField] = useState<string | null>(null)
   const [uploadProgress, setUploadProgress] = useState(0)
+  const [transferApproved, setTransferApproved] = useState(false)
 
   const [voucherCode, setVoucherCode] = useState('')
   const [redeeming, setRedeeming] = useState(false)
@@ -277,6 +278,7 @@ function WalletContent() {
       const data = await res.json()
       if (!res.ok) throw new Error(data.error || 'Error al enviar la solicitud')
       const status = data.transfer_request?.status
+      setTransferApproved(status === 'approved')
       if (status === 'approved') {
         setToast({ msg: 'Transferencia aprobada automáticamente. ¡Saldo acreditado!', type: 'success' })
         loadData()
@@ -726,10 +728,12 @@ function WalletContent() {
 
           {transferStep === 'success' && (
             <div className="text-center py-8">
-              <div className="text-5xl mb-4">✅</div>
-              <p className="text-white font-bold text-lg mb-2">¡Comprobante enviado!</p>
+              <div className="text-5xl mb-4">{transferApproved ? '✅' : '⏳'}</div>
+              <p className="text-white font-bold text-lg mb-2">{transferApproved ? '¡Recarga acreditada!' : 'Comprobante en revisión'}</p>
               <p className="text-gray-400 text-sm mb-6">
-                Si fue aprobado automáticamente, tu saldo ya fue actualizado. Si requiere revisión manual, lo procesaremos pronto.
+                {transferApproved
+                  ? 'Tu transferencia fue verificada y la energía ya está en tu saldo.'
+                  : 'Lo revisaremos manualmente y te avisaremos cuando se acredite. Tu saldo no cambia hasta entonces.'}
               </p>
               <button onClick={() => { resetTransfer(); loadData() }}
                 className="px-6 py-3 bg-gray-700 hover:bg-gray-600 text-white rounded-xl font-medium text-sm">
