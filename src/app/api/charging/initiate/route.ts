@@ -14,7 +14,7 @@ export async function POST(req: NextRequest) {
   try {
     const { user } = await requireAuthFromRequest(req)
 
-    if (!checkRateLimit(`initiate:${user.id}`, 5))
+    if (!checkRateLimit(`initiate:${user.id}`, 5).ok)
       return apiError('Demasiadas solicitudes. Espera un minuto.', 429)
 
     const supabase = supabaseAdmin()

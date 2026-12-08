@@ -1,9 +1,11 @@
 import { NextRequest, NextResponse } from 'next/server'
+import { isAdminRequest } from '@/lib/admin-auth'
 
 const CSMS = process.env.OCPP_SERVER_URL || ''
-const SECRET = process.env.OCPP_API_SECRET || 'admin'
+const SECRET = process.env.OCPP_API_SECRET || ''
 
-export async function GET() {
+export async function GET(req: NextRequest) {
+  if (!isAdminRequest(req)) return NextResponse.json({ error: 'No autorizado' }, { status: 401 })
   if (!CSMS) return NextResponse.json({ error: 'OCPP_SERVER_URL not set' }, { status: 500 })
   try {
     const res = await fetch(`${CSMS}/api/chargers`, { cache: 'no-store' })
@@ -16,6 +18,7 @@ export async function GET() {
 }
 
 export async function POST(req: NextRequest) {
+  if (!isAdminRequest(req)) return NextResponse.json({ error: 'No autorizado' }, { status: 401 })
   if (!CSMS) return NextResponse.json({ error: 'OCPP_SERVER_URL not set' }, { status: 500 })
   const { chargerId, action, payload } = await req.json()
 

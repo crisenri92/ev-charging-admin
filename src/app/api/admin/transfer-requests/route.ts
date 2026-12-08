@@ -1,5 +1,6 @@
 import { NextRequest, NextResponse } from 'next/server'
 import { creditPurchase } from '@/lib/charging/wallet'
+import { signedReceiptUrl } from '@/lib/receipts'
 import { createClient } from '@supabase/supabase-js'
 
 const supabase = createClient(
@@ -9,7 +10,7 @@ const supabase = createClient(
 
 function requireAdmin(req: NextRequest): boolean {
   const token = req.cookies.get('admin_token')?.value
-  const secret = process.env.ADMIN_SECRET || 'ev-admin-secret-2024'
+  const secret = process.env.ADMIN_SECRET
   return !!token && token === secret
 }
 
@@ -33,7 +34,12 @@ export async function GET(req: NextRequest) {
   const { data, error } = await query
   if (error) return NextResponse.json({ error: error.message }, { status: 500 })
 
-  return NextResponse.json({ transfer_requests: data })
+  // El bucket es privado: se entregan URLs firmadas temporales
+  const withUrls = await Promise.all((data ?? []).map(async tr => ({
+    ...tr,
+    receipt_url: await signedReceiptUrl(supabase, tr.receipt_url),
+  })))
+  return NextResponse.json({ transfer_requests: withUrls })
 }
 
 // PATCH — approve or reject a transfer request
@@ -66,13 +72,18 @@ export async function PATCH(req: NextRequest) {
       return NextResponse.json({ error: `La solicitud ya fue ${tr.status}` }, { status: 409 })
     }
 
-    // Update the transfer request status
-    const { error: updateErr } = await supabase
+    // Cambio de estado atómico: solo si sigue 'pending' (evita doble acreditación por doble clic)
+    const { data: updated, error: updateErr } = await supabase
       .from('transfer_requests')
       .update({ status, admin_notes: admin_notes || null, updated_at: new Date().toISOString() })
       .eq('id', id)
+      .eq('status', 'pending')
+      .select('id')
 
     if (updateErr) return NextResponse.json({ error: updateErr.message }, { status: 500 })
+    if (!updated || updated.length === 0) {
+      return NextResponse.json({ error: 'La solicitud ya fue procesada' }, { status: 409 })
+    }
 
     // If approved, credit the balance and minutes
     if (status === 'approved') {
@@ -85,6 +96,8 @@ export async function PATCH(req: NextRequest) {
           description: `Transferencia aprobada — ref: ${tr.reference_number || tr.id}`,
         })
       } catch (e) {
+        // Revertir a pendiente para poder reintentar sin perder la solicitud
+        await supabase.from('transfer_requests').update({ status: 'pending' }).eq('id', id)
         return NextResponse.json({ error: e instanceof Error ? e.message : 'Error acreditando saldo' }, { status: 500 })
       }
     }

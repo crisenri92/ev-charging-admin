@@ -5,7 +5,7 @@ import { supabaseAdmin } from '@/lib/supabase'
 const db = () => supabaseAdmin()
 
 async function verifyAdmin(req: NextRequest): Promise<boolean> {
-  const secret = process.env.ADMIN_SECRET || 'ev-admin-secret-2024'
+  const secret = process.env.ADMIN_SECRET
   const headerToken = req.headers.get('x-admin-token')
   if (headerToken && headerToken === secret) return true
   const cookieStore = await cookies()

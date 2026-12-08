@@ -37,15 +37,29 @@ export async function adjustKwh(
   kwhDelta: number,
   mov: WalletMovement
 ): Promise<WalletResult> {
-  const kwhBefore = await getKwhBalance(db, userId)
-  const applied = kwhDelta < 0 ? -Math.min(-kwhDelta, Math.max(0, kwhBefore)) : kwhDelta
-  const kwhAfter = round3(kwhBefore + applied)
+  let kwhBefore: number
+  let applied: number
+  let kwhAfter: number
 
-  const { error } = await db.from('user_balances').upsert(
-    { user_id: userId, kwh_balance: kwhAfter, updated_at: new Date().toISOString() },
-    { onConflict: 'user_id' }
-  )
-  if (error) throw new Error('Error actualizando saldo de energía: ' + error.message)
+  // Actualización atómica en la BD (bloquea la fila): evita perder movimientos concurrentes.
+  const { data: rpc, error: rpcErr } = await db.rpc('adjust_kwh', { p_user_id: userId, p_delta: kwhDelta })
+  if (!rpcErr && rpc) {
+    const row = Array.isArray(rpc) ? rpc[0] : rpc
+    kwhBefore = Number(row.kwh_before)
+    applied = Number(row.kwh_applied)
+    kwhAfter = Number(row.kwh_after)
+  } else {
+    // Respaldo mientras la migración 20261208_seguridad no esté aplicada (función inexistente).
+    if (rpcErr && rpcErr.code !== 'PGRST202') throw new Error('Error actualizando saldo de energía: ' + rpcErr.message)
+    kwhBefore = await getKwhBalance(db, userId)
+    applied = kwhDelta < 0 ? -Math.min(-kwhDelta, Math.max(0, kwhBefore)) : kwhDelta
+    kwhAfter = round3(kwhBefore + applied)
+    const { error } = await db.from('user_balances').upsert(
+      { user_id: userId, kwh_balance: kwhAfter, updated_at: new Date().toISOString() },
+      { onConflict: 'user_id' }
+    )
+    if (error) throw new Error('Error actualizando saldo de energía: ' + error.message)
+  }
 
   const { error: txErr } = await db.from('balance_transactions').insert({
     user_id: userId,

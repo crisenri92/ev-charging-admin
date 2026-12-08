@@ -3,7 +3,7 @@ import type { NextRequest } from 'next/server'
 
 // Only these routes require admin token — everything else passes through
 // and handles its own auth (e.g. Supabase session for user-facing pages)
-const ADMIN_PATHS = ['/dashboard', '/users', '/chargers', '/transfers', '/audit']
+const ADMIN_PATHS = ['/dashboard', '/users', '/chargers', '/transfers', '/audit', '/sessions', '/vouchers', '/pricing', '/admin']
 
 export function middleware(request: NextRequest) {
   const { pathname } = request.nextUrl

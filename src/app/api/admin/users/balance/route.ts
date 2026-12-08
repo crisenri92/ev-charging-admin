@@ -10,7 +10,7 @@ const supabase = createClient(
 
 function requireAdmin(req: NextRequest): boolean {
   const token = req.cookies.get('admin_token')?.value
-  const secret = process.env.ADMIN_SECRET || 'ev-admin-secret-2024'
+  const secret = process.env.ADMIN_SECRET
   return !!token && token === secret
 }
 

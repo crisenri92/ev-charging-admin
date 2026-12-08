@@ -3,17 +3,10 @@ import { useState, useEffect, useCallback, useRef, Suspense } from 'react'
 import { useSearchParams, useRouter } from 'next/navigation'
 import { supabase } from '@/lib/supabase'
 import { MobileToast } from '@/components/MobileToast'
+import { BANK_INFO } from '@/lib/bank-info'
 
 const QUICK_AMOUNTS = [5, 10, 20, 50]
 const CHARGER_POWER_KW = 7.2
-const BANK_INFO = {
-  bank: 'Banco Pichincha',
-  name: 'Christian Flores',
-  account: '2203417047',
-  type: 'Transaccional',
-  id: '1720026937',
-  email: 'crisenri92@gmail.com',
-}
 
 interface Transaction {
   id: string

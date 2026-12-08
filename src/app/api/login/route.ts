@@ -31,7 +31,8 @@ export async function POST(request: NextRequest) {
     return NextResponse.json({ error: 'Sin permisos de administrador' }, { status: 403 })
   }
 
-  const secret = process.env.ADMIN_SECRET || 'ev-admin-secret-2024'
+  const secret = process.env.ADMIN_SECRET
+  if (!secret) return NextResponse.json({ error: 'ADMIN_SECRET no configurado' }, { status: 500 })
   const response = NextResponse.json({ ok: true })
   response.cookies.set('admin_token', secret, {
     httpOnly: true,
