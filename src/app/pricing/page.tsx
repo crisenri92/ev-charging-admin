@@ -159,6 +159,12 @@ export default function PricingPage() {
               <h1 className="text-2xl font-bold text-white">Tarifas dinámicas</h1>
               <p className="text-gray-500 text-sm mt-1">Configura precios por hora y día de la semana</p>
             </div>
+          </div>
+          <div className="mb-6 rounded-xl border border-yellow-500/30 bg-yellow-500/10 px-4 py-3 text-sm text-yellow-300">
+            Estas reglas no se aplican: la app cobra y muestra una tarifa única de $0,15/kWh (variable BILLING_PRICE_PER_KWH).
+            Para cobrar por franjas hay que cambiar también la conversión de pagos a kWh.
+          </div>
+          <div className="hidden">
             <button onClick={() => setModal({})}
               className="flex items-center gap-2 px-4 py-2.5 bg-green-600 hover:bg-green-500 text-white rounded-xl text-sm font-semibold transition-colors">
               + Nueva regla
