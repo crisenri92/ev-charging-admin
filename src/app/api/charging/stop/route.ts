@@ -8,7 +8,7 @@
 import { NextRequest, NextResponse } from 'next/server'
 import { createClient } from '@supabase/supabase-js'
 import { isInternalRequest } from '@/lib/billing'
-import { closeAndBillSession } from '@/lib/charging/close-session'
+import { closeAndBillSession, reconcileLateStop } from '@/lib/charging/close-session'
 import { kwhToEstimatedMinutes } from '@/lib/billing'
 
 const supabase = createClient(process.env.NEXT_PUBLIC_SUPABASE_URL!, process.env.SUPABASE_SERVICE_ROLE_KEY!)
@@ -40,10 +40,23 @@ export async function POST(req: NextRequest) {
     const session = sessions?.[0]
 
     if (!session) {
+      // StopTransaction tardío: la sesión ya se cerró sin medidor (estimada / reinicio). Ajustar con lo medido.
+      const normalizedId = String(chargerId ?? '').replace(/_/g, '')
+      const reconciled = normalizedId && reason !== 'Reboot'
+        ? await reconcileLateStop(supabase, normalizedId, Number(meterStart) || null, Number(meterStop) || null)
+        : null
+      if (reconciled) return NextResponse.json({ ok: true, reconciled })
       return NextResponse.json({ message: 'No active session found' })
     }
 
-    const result = await closeAndBillSession(supabase, session, { meterStart, meterStop, reason })
+    // El CSMS avisa un reinicio del cargador con meterStop = meterStart (sin lectura real). Se cierra sin
+    // cobrar y SIN guardar meter_stop, para que el StopTransaction real (si llega) se reconcilie después.
+    const isReboot = reason === 'Reboot'
+    const result = await closeAndBillSession(supabase, session, {
+      meterStart,
+      meterStop: isReboot ? null : meterStop,
+      reason,
+    })
 
     if (!result.alreadyClosed && session.user_id) {
       try {

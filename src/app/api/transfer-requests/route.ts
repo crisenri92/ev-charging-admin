@@ -99,13 +99,10 @@ export async function POST(req: NextRequest) {
 
       // Apply automatic decision
       if (analysis.auto_decision === 'approved') {
-        // Acreditar energía
-        await creditPurchase(db, user.id, Number(amount), {
-          type: 'recharge', // CHECK de la BD solo admite recharge|charge_deduction|manual_adjustment|refund
-          description: `Transferencia aprobada automáticamente — banco: ${analysis.bank_detected || 'N/A'}`,
-        })
-
-        await db
+        // 1. Reclamar la solicitud (pending -> approved) ANTES de acreditar. Mientras la IA analiza,
+        //    la solicitud ya se ve como pendiente en el panel: si el admin la aprobó en ese lapso,
+        //    este update no toca filas y no se acredita dos veces.
+        const { data: claimed } = await db
           .from('transfer_requests')
           .update({
             status: 'approved',
@@ -113,6 +110,26 @@ export async function POST(req: NextRequest) {
             updated_at: new Date().toISOString(),
           })
           .eq('id', tr.id)
+          .eq('status', 'pending')
+          .select('id')
+
+        if (claimed && claimed.length > 0) {
+          // 2. Acreditar energía. Si falla, se devuelve a revisión manual (no queda aprobada sin saldo).
+          try {
+            await creditPurchase(db, user.id, Number(amount), {
+              type: 'recharge', // CHECK de la BD solo admite recharge|charge_deduction|manual_adjustment|refund
+              description: `Transferencia aprobada automáticamente — banco: ${analysis.bank_detected || 'N/A'}`,
+            })
+          } catch (creditErr) {
+            Sentry.captureException(creditErr, { tags: { feature: 'transfer-receipt', step: 'credit' } })
+            await db.from('transfer_requests')
+              .update({ status: 'pending', admin_notes: `Revisión manual: la IA aprobó pero falló la acreditación (${String(creditErr).slice(0, 150)})` })
+              .eq('id', tr.id)
+            analysis = { ...analysis, auto_decision: 'pending' }
+          }
+        } else {
+          analysis = { ...analysis, auto_decision: 'pending' }
+        }
 
       } else if (analysis.auto_decision === 'rejected') {
         await db

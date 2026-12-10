@@ -9,7 +9,7 @@
  */
 
 import type { SupabaseClient } from '@supabase/supabase-js'
-import { PRICE_PER_KWH, CHARGER_POWER_KW } from '@/lib/billing'
+import { PRICE_PER_KWH, CHARGER_POWER_KW, round3 } from '@/lib/billing'
 import { adjustKwh } from '@/lib/charging/wallet'
 
 export interface ChargingSessionRow {
@@ -117,4 +117,81 @@ export async function closeAndBillSession(
     alreadyClosed: false, sessionId: session.id, energyKwh, energyEstimated,
     kwhCharged: -res.kwhDelta, kwhBalance: res.kwhAfter, durationSeconds,
   }
+}
+
+export interface ReconcileResult {
+  sessionId: string
+  previousKwh: number
+  measuredKwh: number
+  /** kWh ajustados al saldo (negativo = se cobró más, positivo = se devolvió). */
+  kwhAdjusted: number
+}
+
+/**
+ * StopTransaction que llega TARDE: la sesión ya se cerró sin lectura del medidor (estimada por tiempo,
+ * cerrada por el cron, por "Detener carga" sin respuesta a tiempo o por un reinicio del cargador).
+ * Recalcula con los kWh medidos y ajusta el saldo por la diferencia (cobra lo que faltó o devuelve
+ * lo cobrado de más). Idempotente: solo actúa si la sesión aún no tiene meter_stop.
+ */
+export async function reconcileLateStop(
+  supabase: SupabaseClient,
+  chargerId: string,
+  meterStart: number | null | undefined,
+  meterStop: number | null | undefined,
+  maxAgeHours = 48
+): Promise<ReconcileResult | null> {
+  if (meterStop == null || meterStop <= 0) return null
+  const since = new Date(Date.now() - maxAgeHours * 3600 * 1000).toISOString()
+  const { data: rows } = await supabase
+    .from('charging_sessions')
+    .select('id, user_id, charger_id, charger_name, meter_start, energy_kwh, stop_reason')
+    .eq('charger_id', chargerId)
+    .eq('status', 'completed')
+    .is('meter_stop', null)
+    .gte('ended_at', since)
+    .order('ended_at', { ascending: false })
+    .limit(1)
+  const s = rows?.[0]
+  if (!s) return null
+
+  // Debe ser la MISMA transacción: la sesión tiene que haber arrancado (meter_start del StartTransaction)
+  // y, si el CSMS envía meterStart, coincidir. Así una carga RFID u otra transacción nunca se
+  // cobra a la sesión de otro usuario.
+  const sessionStart = Number(s.meter_start ?? 0)
+  if (sessionStart <= 0) return null
+  if (meterStart && meterStart > 0 && Math.abs(meterStart - sessionStart) > 1) return null
+  const start = sessionStart
+  const measured = energyFromMeters(start, meterStop)
+  if (measured == null) return null
+  const previous = Number(s.energy_kwh ?? 0)
+  const delta = round3(measured - previous) // > 0: faltó cobrar; < 0: se cobró de más
+
+  // Reclamar la sesión (meter_stop null -> valor) para no reconciliar dos veces
+  const { data: claimed } = await supabase
+    .from('charging_sessions')
+    .update({
+      meter_start: start,
+      meter_stop: meterStop,
+      energy_kwh: measured,
+      cost: parseFloat((measured * PRICE_PER_KWH).toFixed(4)),
+      stop_reason: `${s.stop_reason ?? ''} (reconciliado con medidor)`.trim(),
+    })
+    .eq('id', s.id)
+    .is('meter_stop', null)
+    .select('id')
+  if (!claimed || claimed.length === 0) return null
+
+  let kwhAdjusted = 0
+  if (s.user_id && Math.abs(delta) >= 0.001) {
+    const res = await adjustKwh(supabase, s.user_id, -delta, {
+      type: delta > 0 ? 'charge_deduction' : 'refund',
+      amountUsd: -parseFloat((delta * PRICE_PER_KWH).toFixed(4)),
+      chargingSessionId: s.id,
+      description: `Ajuste por lectura real del medidor en ${s.charger_name || s.charger_id}: ` +
+        `${measured.toFixed(3)} kWh medidos vs ${previous.toFixed(3)} kWh cobrados`,
+    })
+    kwhAdjusted = res.kwhDelta
+  }
+  console.log(`[billing] Sesión ${s.id} reconciliada: ${previous} -> ${measured} kWh (ajuste ${kwhAdjusted})`)
+  return { sessionId: s.id, previousKwh: previous, measuredKwh: measured, kwhAdjusted }
 }

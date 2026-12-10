@@ -1,13 +1,10 @@
 import { NextRequest, NextResponse } from 'next/server'
-import { requireAuth, supabaseAdmin } from '@/lib/api-helpers'
+import { supabaseAdmin } from '@/lib/api-helpers'
+import { isAdminRequest } from '@/lib/admin-auth'
 
 // GET /api/admin/chargers — list all chargers (server-side auth)
-export async function GET() {
-  try {
-    await requireAuth()
-  } catch (e) {
-    return e as NextResponse
-  }
+export async function GET(req: NextRequest) {
+  if (!isAdminRequest(req)) return NextResponse.json({ error: 'No autorizado' }, { status: 401 })
   const db = supabaseAdmin()
   const { data, error } = await db
     .from('chargers')
@@ -19,11 +16,7 @@ export async function GET() {
 
 // POST /api/admin/chargers — create a charger (server-side auth)
 export async function POST(req: NextRequest) {
-  try {
-    await requireAuth()
-  } catch (e) {
-    return e as NextResponse
-  }
+  if (!isAdminRequest(req)) return NextResponse.json({ error: 'No autorizado' }, { status: 401 })
   const body = await req.json()
   if (!body.id?.trim()) {
     return NextResponse.json({ error: 'id requerido' }, { status: 400 })
