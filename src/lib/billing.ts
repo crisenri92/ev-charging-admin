@@ -19,9 +19,10 @@ export function usdToKwh(amountUsd: number): number {
 }
 
 /** Minutos ESTIMADOS de carga para una cantidad de kWh a potencia nominal. */
-export function kwhToEstimatedMinutes(kwh: number): number {
+export function kwhToEstimatedMinutes(kwh: number, powerKw: number = CHARGER_POWER_KW): number {
   if (!Number.isFinite(kwh) || kwh <= 0) return 0
-  return Math.floor((kwh / CHARGER_POWER_KW) * 60)
+  const p = Number.isFinite(powerKw) && powerKw > 0 ? powerKw : CHARGER_POWER_KW
+  return Math.floor((kwh / p) * 60)
 }
 
 /**

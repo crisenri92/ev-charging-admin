@@ -28,7 +28,7 @@ export async function POST(req: NextRequest) {
 
     let query = supabase
       .from('charging_sessions')
-      .select('id, user_id, charger_id, charger_name, started_at, charging_started_at, created_at, meter_start')
+      .select('*')
       .eq('status', 'active')
     if (sessionId) {
       query = query.eq('id', sessionId)
