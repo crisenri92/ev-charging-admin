@@ -155,11 +155,12 @@ export async function reconcileLateStop(
   if (!s) return null
 
   // Debe ser la MISMA transacción: la sesión tiene que haber arrancado (meter_start del StartTransaction)
-  // y, si el CSMS envía meterStart, coincidir. Así una carga RFID u otra transacción nunca se
+  // y el meterStart que envía el CSMS debe coincidir. Así una carga RFID u otra transacción nunca se
   // cobra a la sesión de otro usuario.
   const sessionStart = Number(s.meter_start ?? 0)
   if (sessionStart <= 0) return null
-  if (meterStart && meterStart > 0 && Math.abs(meterStart - sessionStart) > 1) return null
+  // Sin meterStart del CSMS no se puede asegurar que sea la misma transacción: no se reconcilia.
+  if (!meterStart || meterStart <= 0 || Math.abs(meterStart - sessionStart) > 1) return null
   const start = sessionStart
   const measured = energyFromMeters(start, meterStop)
   if (measured == null) return null
