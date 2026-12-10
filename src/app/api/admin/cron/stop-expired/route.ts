@@ -97,7 +97,7 @@ export async function GET(req: NextRequest) {
   // Buscar sesiones activas que ya expiraron
   const { data: expiredSessions, error } = await supabase
     .from('charging_sessions')
-    .select('id, charger_id, charger_name, user_id, expires_at, started_at, charging_started_at, created_at, meter_start')
+    .select('*')
     .eq('status', 'active')
     .is('ended_at', null)
     .not('expires_at', 'is', null)

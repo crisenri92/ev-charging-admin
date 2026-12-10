@@ -10,8 +10,8 @@
 import type { SupabaseClient } from '@supabase/supabase-js'
 import { closeAndBillSession, type CloseResult } from '@/lib/charging/close-session'
 
-const SESSION_COLUMNS =
-  'id, user_id, charger_id, charger_name, started_at, charging_started_at, created_at, meter_start, status, energy_kwh, duration_seconds'
+// '*' incluye meter_last (lectura parcial del medidor) sin fallar si la migración aún no se aplicó
+const SESSION_COLUMNS = '*'
 
 /** Envía RemoteStopTransaction al CSMS. Devuelve true si el CSMS aceptó la orden. Nunca lanza. */
 export async function sendRemoteStop(supabase: SupabaseClient, chargerId: string): Promise<boolean> {

@@ -21,6 +21,8 @@ export interface ChargingSessionRow {
   charging_started_at?: string | null
   created_at?: string | null
   meter_start?: number | null
+  /** Última lectura del medidor (MeterValues) guardada por el CSMS durante la carga. */
+  meter_last?: number | null
 }
 
 export interface CloseOptions {
@@ -60,7 +62,13 @@ export async function closeAndBillSession(
   const durationSeconds = Math.max(0, Math.round((now.getTime() - new Date(startRef).getTime()) / 1000))
 
   const meterStart = opts.meterStart && opts.meterStart > 0 ? opts.meterStart : session.meter_start ?? null
-  const measured = energyFromMeters(meterStart, opts.meterStop)
+  let measured = energyFromMeters(meterStart, opts.meterStop)
+  // Sin StopTransaction: usar la última lectura del medidor (MeterValues) antes que estimar por tiempo.
+  let fromLastReading = false
+  if (measured == null && opts.meterStop == null && session.meter_last != null) {
+    measured = energyFromMeters(meterStart, Number(session.meter_last))
+    fromLastReading = measured != null
+  }
   let energyKwh = measured ?? 0
   let energyEstimated = false
   // Solo se estima si el cargador confirmó el inicio (StartTransaction guarda charging_started_at /
@@ -82,8 +90,9 @@ export async function closeAndBillSession(
       energy_kwh: energyKwh,
       cost,
       meter_start: meterStart,
+      // Con la última lectura parcial se deja meter_stop vacío: si luego llega el StopTransaction, se reconcilia.
       meter_stop: opts.meterStop ?? null,
-      stop_reason: (opts.reason || 'Remote') + (energyEstimated ? ' (energía estimada)' : measured == null ? ' (sin lectura de medidor)' : ''),
+      stop_reason: (opts.reason || 'Remote') + (energyEstimated ? ' (energía estimada)' : fromLastReading ? ' (última lectura del medidor)' : measured == null ? ' (sin lectura de medidor)' : ''),
     })
     .eq('id', session.id)
     .eq('status', 'active')
@@ -107,7 +116,7 @@ export async function closeAndBillSession(
     amountUsd: -cost,
     chargingSessionId: session.id,
     description: `Carga en ${session.charger_name || session.charger_id}: ${energyKwh.toFixed(2)} kWh` +
-      `${energyEstimated ? ' (estimado)' : ''}, ${Math.round(durationSeconds / 60)} min`,
+      `${energyEstimated ? ' (estimado)' : fromLastReading ? ' (última lectura)' : ''}, ${Math.round(durationSeconds / 60)} min`,
   })
   if (-res.kwhDelta < energyKwh) {
     console.warn(`[billing] Sesión ${session.id}: usó ${energyKwh} kWh con ${res.kwhBefore} kWh disponibles`)

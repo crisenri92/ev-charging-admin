@@ -5,7 +5,7 @@
  */
 
 import { NextRequest, NextResponse } from 'next/server'
-import { kwhToEstimatedMinutes } from '@/lib/billing'
+import { kwhToEstimatedMinutes, CHARGER_POWER_KW } from '@/lib/billing'
 import { requireAuth, supabaseAdmin, apiError } from '@/lib/api-helpers'
 import { getCurrentPrice } from '@/lib/pricing'
 import { getPaymentRepository } from '@/lib/database/payment-repository'
@@ -106,7 +106,7 @@ export async function POST(req: NextRequest) {
 
     const { data: charger } = await supabase
       .from('chargers')
-      .select('id, name, price_per_kwh')
+      .select('*')
       .eq('id', chargerId)
       .single()
 
@@ -115,10 +115,13 @@ export async function POST(req: NextRequest) {
 
     // Calcular expires_at si se proporcionó duración
     const now = new Date()
-    // Corte automático: cuando el saldo alcanzaría a 7.2 kW (o antes si el usuario pidió una duración).
-    // El cron stop-expired manda RemoteStop al llegar a expires_at; el cobro real llega con StopTransaction.
+    // Corte principal: el CSMS detiene la carga cuando los kWh MEDIDOS alcanzan el saldo (MeterValues).
+    // Corte de respaldo (cron stop-expired): expires_at = cuándo se agotaría el saldo a la potencia
+    // MÁXIMA del cargador (lo más pronto posible); el CSMS lo extiende con cada lectura del medidor.
+    // Si el usuario pidió una duración, limit_at la fija y nunca se extiende más allá.
+    const maxPowerKw = Number(charger?.max_power_kw) > 0 ? Number(charger.max_power_kw) : CHARGER_POWER_KW
     const requested = durationMinutes && durationMinutes > 0 ? Number(durationMinutes) : null
-    const affordable = authorization ? null : kwhToEstimatedMinutes(balance)
+    const affordable = authorization ? null : kwhToEstimatedMinutes(balance, maxPowerKw)
     const limitMinutes = requested && affordable != null ? Math.min(requested, affordable) : (requested ?? affordable)
     const expiresAt = limitMinutes
       ? new Date(now.getTime() + limitMinutes * 60 * 1000).toISOString()
@@ -132,12 +135,18 @@ export async function POST(req: NextRequest) {
       started_at: now.toISOString(),
     }
     if (expiresAt) insertPayload.expires_at = expiresAt
+    if (requested) insertPayload.limit_at = new Date(now.getTime() + requested * 60 * 1000).toISOString()
 
-    const { data: session, error } = await supabase
+    let { data: session, error } = await supabase
       .from('charging_sessions')
       .insert(insertPayload)
       .select()
       .single()
+    if (error && 'limit_at' in insertPayload && /limit_at/.test(error.message)) {
+      // Migración 20261210_meter_live aún no aplicada
+      delete insertPayload.limit_at
+      ;({ data: session, error } = await supabase.from('charging_sessions').insert(insertPayload).select().single())
+    }
 
     if (error) {
       // Índice único: ya hay una sesión abierta en este cargador
@@ -194,7 +203,7 @@ export async function POST(req: NextRequest) {
     return NextResponse.json({
       sessionId: session.id,
       kwhBalance: balance,
-      estimatedMinutes: kwhToEstimatedMinutes(balance),
+      estimatedMinutes: kwhToEstimatedMinutes(balance, maxPowerKw),
       chargerName: charger?.name,
       pricePerKwh,
       pricingRule: ruleName,
