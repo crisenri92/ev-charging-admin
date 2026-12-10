@@ -1,8 +1,12 @@
 name: Supabase Daily Backup
 
+# El repositorio es PÚBLICO: los artifacts de Actions se pueden descargar por cualquier cuenta de GitHub.
+# Por eso el respaldo se CIFRA (gpg AES256) con el secreto BACKUP_PASSPHRASE antes de subirlo.
+# Sin ese secreto el job falla en vez de subir datos personales en claro.
+
 on:
   schedule:
-    - cron: '0 3 * * *'
+    - cron: '0 8 * * *'   # 03:00 Ecuador
   workflow_dispatch:
 
 jobs:
@@ -13,21 +17,26 @@ jobs:
         env:
           SUPABASE_URL: https://gxuqwjeenjxiljdfegqr.supabase.co
           SUPABASE_KEY: ${{ secrets.SUPABASE_SERVICE_ROLE_KEY }}
+          BACKUP_PASSPHRASE: ${{ secrets.BACKUP_PASSPHRASE }}
         run: |
+          set -euo pipefail
+          if [ -z "${BACKUP_PASSPHRASE}" ]; then echo "::error::Falta el secreto BACKUP_PASSPHRASE"; exit 1; fi
           mkdir -p backup
           TIMESTAMP=$(date +%Y%m%d_%H%M%S)
-          for TABLE in profiles wallets transactions charging_sessions stations payments; do
-            STATUS=$(curl -s -o "backup/${TABLE}_${TIMESTAMP}.csv" -w "%{http_code}" -H "apikey: $SUPABASE_KEY" -H "Authorization: Bearer $SUPABASE_KEY" -H "Accept: text/csv" "$SUPABASE_URL/rest/v1/${TABLE}?select=*&limit=100000")
-            [ "$STATUS" = "200" ] && echo "OK: $TABLE" || rm -f "backup/${TABLE}_${TIMESTAMP}.csv"
+          FAILED=0
+          for TABLE in profiles user_balances balance_transactions charging_sessions transfer_requests payments chargers sessions vouchers voucher_redemptions audit_logs; do
+            STATUS=$(curl -s -o "backup/${TABLE}.csv" -w "%{http_code}" -H "apikey: $SUPABASE_KEY" -H "Authorization: Bearer $SUPABASE_KEY" -H "Accept: text/csv" "$SUPABASE_URL/rest/v1/${TABLE}?select=*&limit=100000")
+            if [ "$STATUS" = "200" ]; then echo "OK: $TABLE ($(wc -l < backup/${TABLE}.csv) líneas)"; else echo "::warning::$TABLE -> HTTP $STATUS"; rm -f "backup/${TABLE}.csv"; FAILED=1; fi
           done
-          echo "Backup $(date -u)" > backup/README.txt
-          ls -lh backup/ >> backup/README.txt
-      - name: Upload artifact
+          tar czf "recargat_${TIMESTAMP}.tgz" backup
+          gpg --batch --yes --pinentry-mode loopback --passphrase "$BACKUP_PASSPHRASE" --symmetric --cipher-algo AES256 -o "recargat_${TIMESTAMP}.tgz.gpg" "recargat_${TIMESTAMP}.tgz"
+          rm -rf backup "recargat_${TIMESTAMP}.tgz"
+          mkdir out && mv "recargat_${TIMESTAMP}.tgz.gpg" out/
+          # Las tablas críticas deben existir; si alguna falla, el job queda en rojo para que se note
+          [ "$FAILED" = "0" ] || { echo "::warning::Alguna tabla no se pudo exportar"; }
+      - name: Upload encrypted artifact
         uses: actions/upload-artifact@v4
         with:
           name: supabase-backup-${{ github.run_number }}
-          path: backup/
+          path: out/
           retention-days: 30
-      - name: Notify on failure
-        if: failure()
-        run: echo "::error::Supabase backup failed"

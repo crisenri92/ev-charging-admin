@@ -1,16 +1,13 @@
 import { NextRequest, NextResponse } from 'next/server'
-import { requireAuth, supabaseAdmin } from '@/lib/api-helpers'
+import { supabaseAdmin } from '@/lib/api-helpers'
+import { isAdminRequest } from '@/lib/admin-auth'
 
 // PATCH /api/admin/chargers/[id] - update a charger (server-side auth)
 export async function PATCH(
   req: NextRequest,
   { params }: { params: Promise<{ id: string }> }
 ) {
-  try {
-    await requireAuth()
-  } catch (e) {
-    return e as NextResponse
-  }
+  if (!isAdminRequest(req)) return NextResponse.json({ error: 'No autorizado' }, { status: 401 })
   const { id } = await params
   const body = await req.json()
   const allowed = ['name', 'price_per_kwh', 'status', 'firmware', 'serial_number']
@@ -33,14 +30,10 @@ export async function PATCH(
 
 // DELETE /api/admin/chargers/[id] - delete a charger (server-side auth)
 export async function DELETE(
-  _req: NextRequest,
+  req: NextRequest,
   { params }: { params: Promise<{ id: string }> }
 ) {
-  try {
-    await requireAuth()
-  } catch (e) {
-    return e as NextResponse
-  }
+  if (!isAdminRequest(req)) return NextResponse.json({ error: 'No autorizado' }, { status: 401 })
   const { id } = await params
   const db = supabaseAdmin()
 
