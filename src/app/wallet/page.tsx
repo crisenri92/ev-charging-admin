@@ -4,6 +4,7 @@ import { useSearchParams, useRouter } from 'next/navigation'
 import { supabase } from '@/lib/supabase'
 import { MobileToast } from '@/components/MobileToast'
 import { BANK_INFO } from '@/lib/bank-info'
+import { DEUNA_ENABLED_CLIENT, DEUNA_COMING_SOON_MSG } from '@/lib/deuna-availability'
 
 const QUICK_AMOUNTS = [5, 10, 20, 50]
 const CHARGER_POWER_KW = 7.2
@@ -76,7 +77,7 @@ function WalletContent() {
   const [pricePerKwh, setPricePerKwh] = useState<number>(0.15)
   const cancelledRef = useRef(false)
 
-  const [paymentMethod, setPaymentMethod] = useState<PaymentMethod>('deuna')
+  const [paymentMethod, setPaymentMethod] = useState<PaymentMethod>(DEUNA_ENABLED_CLIENT ? 'deuna' : 'transfer')
 
   // Active session state
   const [activeSession, setActiveSession] = useState<ActiveSession | null>(null)
@@ -520,6 +521,7 @@ function WalletContent() {
           <button onClick={() => { setPaymentMethod('deuna'); resetTransfer() }}
             className={`flex-1 py-2.5 rounded-lg text-sm font-semibold transition-all flex items-center justify-center gap-2 ${paymentMethod === 'deuna' ? 'bg-green-600 text-white shadow' : 'text-gray-400 hover:text-white'}`}>
             <span>💸</span> Deuna
+            {!DEUNA_ENABLED_CLIENT && <span className="text-[10px] font-normal bg-yellow-500/20 text-yellow-300 px-1.5 py-0.5 rounded-full">Pronto</span>}
           </button>
           <button onClick={() => { setPaymentMethod('transfer'); resetTransfer() }}
             className={`flex-1 py-2.5 rounded-lg text-sm font-semibold transition-all flex items-center justify-center gap-2 ${paymentMethod === 'transfer' ? 'bg-blue-600 text-white shadow' : 'text-gray-400 hover:text-white'}`}>
@@ -528,8 +530,23 @@ function WalletContent() {
         </div>
       </div>
 
+      {/* Deuna en pausa: aviso "pronto disponible" */}
+      {paymentMethod === 'deuna' && !DEUNA_ENABLED_CLIENT && (
+        <div className="px-4 mb-6">
+          <div className="bg-gray-800/60 border border-yellow-600/40 rounded-2xl p-5 text-center">
+            <div className="text-3xl mb-2">🚧</div>
+            <p className="text-white font-semibold mb-1">Pagos con Deuna: muy pronto</p>
+            <p className="text-gray-400 text-sm mb-4">{DEUNA_COMING_SOON_MSG}</p>
+            <button onClick={() => { setPaymentMethod('transfer'); resetTransfer() }}
+              className="px-5 py-2.5 bg-blue-600 hover:bg-blue-500 text-white font-semibold rounded-xl text-sm transition-all">
+              🏦 Recargar por transferencia
+            </button>
+          </div>
+        </div>
+      )}
+
       {/* Deuna section */}
-      {paymentMethod === 'deuna' && (
+      {paymentMethod === 'deuna' && DEUNA_ENABLED_CLIENT && (
         <div className="px-4 mb-6">
           <p className="text-xs font-semibold text-gray-400 uppercase tracking-wide mb-3">Recargar saldo</p>
           <div className="grid grid-cols-4 gap-2 mb-3">

@@ -5,6 +5,7 @@
 import { NextRequest, NextResponse } from 'next/server'
 import { requireAuthFromRequest, supabaseAdmin, apiError, checkRateLimit } from '@/lib/api-helpers'
 import { getCurrentPrice } from '@/lib/pricing'
+import { isDeunaEnabled, DEUNA_COMING_SOON_MSG } from '@/lib/deuna-availability'
 import { getPaymentRepository } from '@/lib/database/payment-repository'
 import { initializePaymentGateway } from '@/lib/payments'
 // Import types from core directly to avoid transitive dependency failures (e.g. Stripe SDK missing)
@@ -23,6 +24,9 @@ export async function POST(req: NextRequest) {
 
     if (!chargerId || !provider) {
       return NextResponse.json({ error: 'Faltan campos requeridos: chargerId, provider' }, { status: 400 })
+    }
+    if (String(provider).toLowerCase() === 'deuna' && !isDeunaEnabled()) {
+      return NextResponse.json({ error: DEUNA_COMING_SOON_MSG, code: 'DEUNA_COMING_SOON' }, { status: 503 })
     }
 
     const { data: charger } = await supabase

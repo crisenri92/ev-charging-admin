@@ -7,8 +7,14 @@ import { NextRequest, NextResponse } from 'next/server';
 import { initializePaymentGateway, PaymentProvider, PaymentStatus } from '@/lib/payments';
 import { applyApprovedPayment } from '@/lib/payments/apply-approved-payment';
 import { getPaymentRepository } from '@/lib/database/payment-repository';
+import { isDeunaEnabled } from '@/lib/deuna-availability';
 
 export async function POST(req: NextRequest) {
+  // Sin DEUNA habilitado (y sin secreto de firma) no se acepta ningún webhook: antes, sin
+  // DEUNA_WEBHOOK_SECRET, cualquiera podía marcar como aprobado un pago pendiente.
+  if (!isDeunaEnabled()) {
+    return NextResponse.json({ error: 'Deuna no disponible' }, { status: 503 });
+  }
   try {
     // 1. Obtener headers y body (raw text necesario para verificación HMAC)
     const headers = Object.fromEntries(req.headers);

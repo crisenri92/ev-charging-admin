@@ -9,6 +9,7 @@ import { checkRateLimit } from '@/lib/api-helpers';
 import { PaymentContext } from '@/lib/payments';
 import { rechargeWalletUseCase, directPaymentUseCase, UseCaseError } from '@/lib/use-cases';
 import { createClient } from '@supabase/supabase-js';
+import { isDeunaEnabled, DEUNA_COMING_SOON_MSG } from '@/lib/deuna-availability';
 
 const supabase = createClient(
   process.env.NEXT_PUBLIC_SUPABASE_URL!,
@@ -42,6 +43,11 @@ export async function POST(req: NextRequest) {
       expirationMinutes,
       estimatedKwh,
     } = body;
+
+    // DEUNA en pausa: responder "pronto disponible" sin crear órdenes
+    if (String(provider).toLowerCase() === 'deuna' && !isDeunaEnabled()) {
+      return NextResponse.json({ error: DEUNA_COMING_SOON_MSG, code: 'DEUNA_COMING_SOON' }, { status: 503 });
+    }
 
     // 3. Validaciones básicas
     if (!provider || !context) {
