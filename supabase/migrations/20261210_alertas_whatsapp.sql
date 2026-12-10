@@ -1,4 +1,4 @@
--- Alertas por WhatsApp (CallMeBot) desde Supabase: 10 dic 2026.
+-- Alertas por WhatsApp (CallMeBot) y/o Telegram desde Supabase: 10 dic 2026.
 --
 -- Por qué en Supabase y no en Railway ni en GitHub Actions:
 --   * Un servidor no puede avisar de su propia caída: el monitor debe vivir fuera de Railway.
@@ -13,10 +13,12 @@
 --   * Cargador en Faulted más de 2 minutos, y cuando sale de Faulted.
 --   * Recordatorio cada 3 h mientras algo siga caído.
 --
--- Secretos (NO van en el código). Una sola vez, en el SQL Editor de Supabase:
+-- Secretos (NO van en el código). Una sola vez, en el SQL Editor de Supabase. Canal WhatsApp y/o Telegram:
 --   select vault.create_secret('<apikey de CallMeBot>', 'callmebot_apikey');
 --   select vault.create_secret('+593XXXXXXXXX', 'alert_whatsapp_phone');
--- Sin esos dos secretos el monitor corre igual pero no envía nada (queda registrado en alert_log).
+--   select vault.create_secret('<token de @BotFather>', 'telegram_bot_token');
+--   select vault.create_secret('<chat_id>', 'telegram_chat_id');
+-- Sin secretos el monitor corre igual pero no envía nada (queda registrado en alert_log).
 --
 -- Desactivar todo:  select cron.unschedule('monitor-alertas');
 -- Probar el envío:  select public.alert_send('Prueba de alertas recargat');
@@ -70,7 +72,7 @@ returns text language sql stable as $$
   select coalesce((select value from public.monitor_config where key = p_key), p_default);
 $$;
 
--- ─── Envío por WhatsApp (CallMeBot) ─────────────────────────────────────────
+-- ─── Envío: WhatsApp (CallMeBot) y/o Telegram, según qué secretos existan ────
 create or replace function public.alert_send(p_text text)
 returns bigint
 language plpgsql security definer set search_path = public, extensions
@@ -78,22 +80,31 @@ as $$
 declare
   v_key   text;
   v_phone text;
+  v_tg    text;
+  v_chat  text;
   v_req   bigint;
   v_text  text := left(p_text, 1500);
 begin
   select decrypted_secret into v_key   from vault.decrypted_secrets where name = 'callmebot_apikey';
   select decrypted_secret into v_phone from vault.decrypted_secrets where name = 'alert_whatsapp_phone';
-  if v_key is null or v_phone is null then
-    insert into public.alert_log (message, sent) values (v_text, false);
-    return null;
-  end if;
+  select decrypted_secret into v_tg    from vault.decrypted_secrets where name = 'telegram_bot_token';
+  select decrypted_secret into v_chat  from vault.decrypted_secrets where name = 'telegram_chat_id';
   -- pg_net codifica los params en la URL.
-  select net.http_get(
-    url := 'https://api.callmebot.com/whatsapp.php',
-    params := jsonb_build_object('phone', v_phone, 'text', v_text, 'apikey', v_key),
-    timeout_milliseconds := 15000
-  ) into v_req;
-  insert into public.alert_log (message, sent, request_id) values (v_text, true, v_req);
+  if v_key is not null and v_phone is not null then
+    select net.http_get(
+      url := 'https://api.callmebot.com/whatsapp.php',
+      params := jsonb_build_object('phone', v_phone, 'text', v_text, 'apikey', v_key),
+      timeout_milliseconds := 15000
+    ) into v_req;
+  end if;
+  if v_tg is not null and v_chat is not null then
+    select net.http_get(
+      url := 'https://api.telegram.org/bot' || v_tg || '/sendMessage',
+      params := jsonb_build_object('chat_id', v_chat, 'text', v_text),
+      timeout_milliseconds := 15000
+    ) into v_req;
+  end if;
+  insert into public.alert_log (message, sent, request_id) values (v_text, v_req is not null, v_req);
   return v_req;
 end;
 $$;

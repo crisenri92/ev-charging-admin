@@ -43,17 +43,23 @@ jobs:
       - name: Fail if some table was not exported
         if: env.FAILED_TABLES == '1'
         run: echo "::error::Alguna tabla no se pudo exportar" && exit 1
-      # Aviso por WhatsApp (CallMeBot) si el respaldo falla. Los secretos CALLMEBOT_APIKEY y
-      # ALERT_WHATSAPP_PHONE se crean en Settings > Secrets and variables > Actions. Nada se imprime en el log.
-      - name: WhatsApp alert on failure
+      # Aviso si el respaldo falla, por WhatsApp (CallMeBot) y/o Telegram, según qué secretos existan
+      # (Settings > Secrets and variables > Actions). Nada sensible se imprime en el log.
+      - name: Alert on failure
         if: failure()
         env:
           CALLMEBOT_APIKEY: ${{ secrets.CALLMEBOT_APIKEY }}
           ALERT_WHATSAPP_PHONE: ${{ secrets.ALERT_WHATSAPP_PHONE }}
+          TELEGRAM_BOT_TOKEN: ${{ secrets.TELEGRAM_BOT_TOKEN }}
+          TELEGRAM_CHAT_ID: ${{ secrets.TELEGRAM_CHAT_ID }}
           RUN_URL: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
         run: |
-          if [ -z "$CALLMEBOT_APIKEY" ] || [ -z "$ALERT_WHATSAPP_PHONE" ]; then echo "::warning::Sin secretos de WhatsApp: no se avisa"; exit 0; fi
-          curl -sS -o /dev/null -w "CallMeBot HTTP %{http_code}\n" --max-time 30 -G "https://api.callmebot.com/whatsapp.php" \
-            --data-urlencode "phone=$ALERT_WHATSAPP_PHONE" \
-            --data-urlencode "apikey=$CALLMEBOT_APIKEY" \
-            --data-urlencode "text=🔴 recargat: el respaldo diario de Supabase FALLÓ. Revisa: $RUN_URL" || true
+          TEXT="🔴 recargat: el respaldo diario de Supabase FALLÓ. Revisa: $RUN_URL"
+          if [ -n "$CALLMEBOT_APIKEY" ] && [ -n "$ALERT_WHATSAPP_PHONE" ]; then
+            curl -sS -o /dev/null -w "CallMeBot HTTP %{http_code}\n" --max-time 30 -G "https://api.callmebot.com/whatsapp.php" \
+              --data-urlencode "phone=$ALERT_WHATSAPP_PHONE" --data-urlencode "apikey=$CALLMEBOT_APIKEY" --data-urlencode "text=$TEXT" || true
+          fi
+          if [ -n "$TELEGRAM_BOT_TOKEN" ] && [ -n "$TELEGRAM_CHAT_ID" ]; then
+            curl -sS -o /dev/null -w "Telegram HTTP %{http_code}\n" --max-time 30 "https://api.telegram.org/bot${TELEGRAM_BOT_TOKEN}/sendMessage" \
+              --data-urlencode "chat_id=$TELEGRAM_CHAT_ID" --data-urlencode "text=$TEXT" || true
+          fi
