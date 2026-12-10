@@ -32,11 +32,28 @@ jobs:
           gpg --batch --yes --pinentry-mode loopback --passphrase "$BACKUP_PASSPHRASE" --symmetric --cipher-algo AES256 -o "recargat_${TIMESTAMP}.tgz.gpg" "recargat_${TIMESTAMP}.tgz"
           rm -rf backup "recargat_${TIMESTAMP}.tgz"
           mkdir out && mv "recargat_${TIMESTAMP}.tgz.gpg" out/
-          # Las tablas críticas deben existir; si alguna falla, el job queda en rojo para que se note
-          [ "$FAILED" = "0" ] || { echo "::warning::Alguna tabla no se pudo exportar"; }
+          # Si alguna tabla falla se sube igual lo exportado, pero el job queda en rojo (y avisa por WhatsApp)
+          echo "FAILED_TABLES=$FAILED" >> "$GITHUB_ENV"
       - name: Upload encrypted artifact
         uses: actions/upload-artifact@v4
         with:
           name: supabase-backup-${{ github.run_number }}
           path: out/
           retention-days: 30
+      - name: Fail if some table was not exported
+        if: env.FAILED_TABLES == '1'
+        run: echo "::error::Alguna tabla no se pudo exportar" && exit 1
+      # Aviso por WhatsApp (CallMeBot) si el respaldo falla. Los secretos CALLMEBOT_APIKEY y
+      # ALERT_WHATSAPP_PHONE se crean en Settings > Secrets and variables > Actions. Nada se imprime en el log.
+      - name: WhatsApp alert on failure
+        if: failure()
+        env:
+          CALLMEBOT_APIKEY: ${{ secrets.CALLMEBOT_APIKEY }}
+          ALERT_WHATSAPP_PHONE: ${{ secrets.ALERT_WHATSAPP_PHONE }}
+          RUN_URL: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
+        run: |
+          if [ -z "$CALLMEBOT_APIKEY" ] || [ -z "$ALERT_WHATSAPP_PHONE" ]; then echo "::warning::Sin secretos de WhatsApp: no se avisa"; exit 0; fi
+          curl -sS -o /dev/null -w "CallMeBot HTTP %{http_code}\n" --max-time 30 -G "https://api.callmebot.com/whatsapp.php" \
+            --data-urlencode "phone=$ALERT_WHATSAPP_PHONE" \
+            --data-urlencode "apikey=$CALLMEBOT_APIKEY" \
+            --data-urlencode "text=🔴 recargat: el respaldo diario de Supabase FALLÓ. Revisa: $RUN_URL" || true
