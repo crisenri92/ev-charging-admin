@@ -30,7 +30,7 @@ function statusColor(s: string) {
 export default function OcppPanel() {
   const [chargers, setChargers] = useState<ChargerInfo[]>([])
   const [selected, setSelected] = useState('')
-  const [idTag, setIdTag] = useState('DEMO')
+  const [idTag, setIdTag] = useState('ADMIN')
   const [connectorId, setConnectorId] = useState('1')
   const [txId, setTxId] = useState('')
   const [log, setLog] = useState<LogEntry[]>([])
