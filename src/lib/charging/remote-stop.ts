@@ -13,74 +13,50 @@ import { closeAndBillSession, type CloseResult } from '@/lib/charging/close-sess
 // '*' incluye meter_last (lectura parcial del medidor) sin fallar si la migración aún no se aplicó
 const SESSION_COLUMNS = '*'
 
-export interface StopTarget {
-  charger_id: string
-  connector_id?: number | null
-  /** Transacción OCPP guardada por el CSMS en StartTransaction (migración 20261210_multiconector). */
-  transaction_id?: number | null
-}
-
-/**
- * Envía RemoteStopTransaction al CSMS para la transacción de ESTA sesión. Devuelve true si el CSMS
- * aceptó la orden. Nunca lanza.
- *
- * Orden para encontrar la transacción: transaction_id de la sesión -> sesión en memoria del CSMS en el
- * mismo conector -> tabla sessions del CSMS (mismo conector). Antes se tomaba la "sesión activa" del
- * cargador, que con dos conectores podía detener la carga de OTRO usuario.
- */
-export async function sendRemoteStop(supabase: SupabaseClient, target: StopTarget | string): Promise<boolean> {
+/** Envía RemoteStopTransaction al CSMS. Devuelve true si el CSMS aceptó la orden. Nunca lanza. */
+export async function sendRemoteStop(supabase: SupabaseClient, chargerId: string): Promise<boolean> {
   const ocppServerUrl = process.env.OCPP_SERVER_URL
   if (!ocppServerUrl) return false
-  const t: StopTarget = typeof target === 'string' ? { charger_id: target } : target
-  const chargerId = t.charger_id
-  const connectorId = Number(t.connector_id) > 0 ? Number(t.connector_id) : 1
   const auth = { Authorization: `Bearer ${process.env.OCPP_API_SECRET || 'ev-admin-2024'}` }
   const norm = (id: string) => id.replace(/_/g, '').toUpperCase()
   try {
     let csmsChargerId = chargerId
-    let transactionId: number | null = Number(t.transaction_id) > 0 ? Number(t.transaction_id) : null
+    let transactionId: number | null = null
 
-    // 1. Estado en memoria del CSMS: id real del cargador y, si falta, la transacción del conector
-    const chargerRes = await fetch(`${ocppServerUrl}/api/chargers`, { headers: auth, signal: AbortSignal.timeout(10000) })
+    // 1. transactionId desde el estado en memoria del CSMS
+    const chargerRes = await fetch(`${ocppServerUrl}/api/chargers`, { headers: auth })
     if (chargerRes.ok) {
-      type CsmsSession = { transactionId: number; connectorId?: number }
-      const chargers: Array<{ id: string; activeSession: CsmsSession | null; activeSessions?: CsmsSession[] }> =
+      const chargers: Array<{ id: string; activeSession: { transactionId: number } | null }> =
         await chargerRes.json()
       const csmsCharger = chargers.find((c) => norm(c.id) === norm(chargerId))
       if (csmsCharger) {
         csmsChargerId = csmsCharger.id
-        if (!transactionId) {
-          const list = csmsCharger.activeSessions
-            ?? (csmsCharger.activeSession ? [csmsCharger.activeSession] : [])
-          const match = list.find((s) => (Number(s.connectorId) || 1) === connectorId)
-          transactionId = match?.transactionId ?? null
-        }
+        transactionId = csmsCharger.activeSession?.transactionId ?? null
       }
     }
 
-    // 2. Fallback: tabla sessions del CSMS, mismo conector
+    // 2. Fallback: tabla sessions del CSMS
     if (!transactionId) {
       const { data: csmsSession } = await supabase
         .from('sessions')
-        .select('transaction_id, charger_id, connector_id')
+        .select('transaction_id, charger_id')
         .eq('status', 'Active')
         .or(`charger_id.eq.${chargerId},charger_id.eq.${norm(chargerId)}`)
         .order('start_time', { ascending: false })
-        .limit(8)
-      const row = (csmsSession ?? []).find((r: any) => (Number(r.connector_id) || 1) === connectorId)
-      if (row?.transaction_id) {
-        transactionId = row.transaction_id
-        csmsChargerId = row.charger_id
+        .limit(1)
+        .maybeSingle()
+      if (csmsSession?.transaction_id) {
+        transactionId = csmsSession.transaction_id
+        csmsChargerId = csmsSession.charger_id
       }
     }
 
-    if (!transactionId) return false // el conector no tiene transacción activa
+    if (!transactionId) return false // el cargador no tiene transacción activa
 
     const res = await fetch(`${ocppServerUrl}/api/admin/chargers/${csmsChargerId}/remote-stop`, {
       method: 'POST',
       headers: { 'Content-Type': 'application/json', ...auth },
       body: JSON.stringify({ transactionId }),
-      signal: AbortSignal.timeout(35000),
     })
     return res.ok
   } catch {
@@ -124,7 +100,7 @@ export async function stopSession(
     }
   }
 
-  const remoteStopSent = session.charger_id ? await sendRemoteStop(supabase, session) : false
+  const remoteStopSent = session.charger_id ? await sendRemoteStop(supabase, session.charger_id) : false
 
   if (remoteStopSent) {
     const deadline = Date.now() + waitMs

@@ -18,16 +18,6 @@ interface Charger {
   firmware: string | null
   serial_number: string | null
   last_heartbeat: string | null
-  /** Potencia máxima por conector (kW) y número de conectores (migraciones 20261210_*). */
-  max_power_kw?: number | null
-  connector_count?: number | null
-}
-
-/** Escrituras de cargadores solo vía API de admin (cookie admin_token); la clave anon ya no puede escribir. */
-async function adminChargerRequest(path: string, init: RequestInit) {
-  const res = await fetch(path, { ...init, headers: { 'Content-Type': 'application/json', ...(init.headers || {}) } })
-  if (!res.ok) throw new Error((await res.json().catch(() => ({}))).error || `Error ${res.status}`)
-  return res.json().catch(() => ({}))
 }
 
 function StatusBadge({ status }: { status: string | null }) {
@@ -49,34 +39,19 @@ function StatusBadge({ status }: { status: string | null }) {
 }
 
 function EditModal({ charger, onClose, onSave }: { charger: Charger; onClose: () => void; onSave: () => void }) {
-  const [form, setForm] = useState({
-    name: charger.name ?? '',
-    price_per_kwh: charger.price_per_kwh ?? '',
-    max_power_kw: charger.max_power_kw ?? 7.2,
-    connector_count: charger.connector_count ?? 1,
-  })
+  const [form, setForm] = useState({ name: charger.name ?? '', price_per_kwh: charger.price_per_kwh ?? '' })
   const [saving, setSaving] = useState(false)
 
   const save = async () => {
     setSaving(true)
-    try {
-      await adminChargerRequest(`/api/admin/chargers/${encodeURIComponent(charger.id)}`, {
-        method: 'PATCH',
-        body: JSON.stringify({
-          name: form.name || null,
-          price_per_kwh: form.price_per_kwh ? Number(form.price_per_kwh) : null,
-          max_power_kw: Number(form.max_power_kw),
-          connector_count: Number(form.connector_count),
-        }),
-      })
-      toast('Cargador actualizado')
-      onSave()
-      onClose()
-    } catch (e: any) {
-      toast(e?.message || 'No se pudo guardar', 'error')
-    } finally {
-      setSaving(false)
-    }
+    await supabase.from('chargers').update({
+      name: form.name || null,
+      price_per_kwh: form.price_per_kwh ? Number(form.price_per_kwh) : null,
+    }).eq('id', charger.id)
+    toast('Cargador actualizado')
+    setSaving(false)
+    onSave()
+    onClose()
   }
 
   return (
@@ -99,21 +74,6 @@ function EditModal({ charger, onClose, onSave }: { charger: Charger; onClose: ()
               placeholder="0.00"
               className="w-full bg-gray-800 border border-gray-700 text-white rounded-lg px-3 py-2.5 text-sm focus:outline-none focus:border-blue-500 focus:ring-1 focus:ring-blue-500 placeholder-gray-500" />
           </div>
-          <div className="grid grid-cols-2 gap-3">
-            <div>
-              <label className="block text-xs font-medium text-gray-400 mb-1.5 uppercase tracking-wide">Potencia por conector (kW)</label>
-              <input type="number" step="0.1" min="1" max="350" value={form.max_power_kw} onChange={e => setForm(f => ({ ...f, max_power_kw: e.target.value as any }))}
-                className="w-full bg-gray-800 border border-gray-700 text-white rounded-lg px-3 py-2.5 text-sm focus:outline-none focus:border-blue-500 focus:ring-1 focus:ring-blue-500" />
-            </div>
-            <div>
-              <label className="block text-xs font-medium text-gray-400 mb-1.5 uppercase tracking-wide">Conectores</label>
-              <select value={form.connector_count} onChange={e => setForm(f => ({ ...f, connector_count: Number(e.target.value) }))}
-                className="w-full bg-gray-800 border border-gray-700 text-white rounded-lg px-3 py-2.5 text-sm focus:outline-none focus:border-blue-500 focus:ring-1 focus:ring-blue-500">
-                {[1, 2, 3, 4].map(n => <option key={n} value={n}>{n}</option>)}
-              </select>
-            </div>
-          </div>
-          <p className="text-xs text-gray-500">La potencia se usa para el corte de respaldo y los minutos estimados. VESTEL EVC04 = 7,2 kW · BENY 2x22 = 22 kW y 2 conectores.</p>
           <div className="bg-gray-800/50 rounded-lg p-3 space-y-1">
             <p className="text-xs text-gray-500"><span className="text-gray-400">ID:</span> {charger.id}</p>
             {charger.serial_number && <p className="text-xs text-gray-500"><span className="text-gray-400">Serial:</span> {charger.serial_number}</p>}
@@ -204,12 +164,8 @@ export default function ChargersPage() {
   }, [fetchChargers])
 
   const handleDelete = async (id: string) => {
-    try {
-      await adminChargerRequest(`/api/admin/chargers/${encodeURIComponent(id)}`, { method: 'DELETE' })
-      toast('Cargador eliminado')
-    } catch (e: any) {
-      toast(e?.message || 'No se pudo eliminar', 'error')
-    }
+    await supabase.from('chargers').delete().eq('id', id)
+    toast('Cargador eliminado')
     setDeleteTarget(null)
     fetchChargers()
   }
@@ -217,29 +173,29 @@ export default function ChargersPage() {
   const handleAdd = async () => {
     if (!newId.trim()) return
     setAdding(true)
-    try {
-      await adminChargerRequest('/api/admin/chargers', { method: 'POST', body: JSON.stringify({ id: newId.trim() }) })
-      toast('Cargador agregado')
-      setNewId('')
-      setShowAdd(false)
-    } catch (e: any) {
-      toast(e?.message || 'No se pudo agregar', 'error')
-    } finally {
-      setAdding(false)
-      fetchChargers()
-    }
+    await supabase.from('chargers').insert({ id: newId.trim(), status: 'Offline' })
+    toast('Cargador agregado')
+    setNewId('')
+    setShowAdd(false)
+    setAdding(false)
+    fetchChargers()
   }
 
   const forceStop = async (chargerId: string) => {
     if (stoppingCharger) return
     setStoppingCharger(chargerId)
     try {
-      // force-stop envía RemoteStop de la transacción de cada sesión y la cierra/cobra en el servidor.
-      // Con varios conectores se detienen TODAS las cargas abiertas del cargador.
+      // Send OCPP RemoteStop (best effort — charger may be offline)
+      await fetch('/api/ocpp-proxy', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ chargerId, action: 'remote-stop', payload: {} }),
+      }).catch(() => {})
+      // Cierre y cobro en el servidor (RLS impide hacerlo desde el navegador)
       const list = await fetch('/api/admin/sessions?limit=50', { cache: 'no-store' }).then(r => r.json()).catch(() => ({}))
-      const active = (list.sessions ?? []).filter((s: any) => s.charger_id === chargerId && s.status === 'active' && !s.ended_at)
-      for (const s of active) {
-        const res = await fetch(`/api/admin/sessions/${s.id}/force-stop`, { method: 'POST' })
+      const active = (list.sessions ?? []).find((s: any) => s.charger_id === chargerId && s.status === 'active' && !s.ended_at)
+      if (active) {
+        const res = await fetch(`/api/admin/sessions/${active.id}/force-stop`, { method: 'POST' })
         if (!res.ok) throw new Error((await res.json().catch(() => ({}))).error || `Error ${res.status}`)
       }
       toast('Carga terminada')
@@ -293,7 +249,6 @@ export default function ChargersPage() {
                     <td className="px-4 py-3.5">
                       <p className="font-medium text-white text-sm">{c.name || c.id}</p>
                       {c.name && <p className="text-xs text-gray-500 mt-0.5">{c.id}</p>}
-                      <p className="text-xs text-gray-500 mt-0.5">{(c.connector_count ?? 1) > 1 ? `${c.connector_count} conectores · ` : ''}{c.max_power_kw ?? 7.2} kW</p>
                     </td>
                     <td className="px-4 py-3.5"><StatusBadge status={liveStatus} /></td>
                     <td className="px-4 py-3.5 text-sm text-gray-400">

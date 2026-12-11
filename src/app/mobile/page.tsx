@@ -16,10 +16,7 @@ interface Charger {
   latitude: number | null
   longitude: number | null
   address: string | null
-  /** Número de conectores (migración 20261210_multiconector). 1 si no está. */
-  connector_count?: number | null
 }
-interface ConnectorState { connector_id: number; status: string | null }
 interface Receipt { chargerName: string; balance: number; sessionId: string; startedAt: string }
 interface ChargeSummary { chargerName: string; energyKwh: number; durationSeconds: number; kwhBalance: number | null; estimated: boolean }
 interface Reservation { id: string; charger_id: string; charger_name: string; expires_at: string; duration_minutes: number }
@@ -35,21 +32,7 @@ const ERROR_MAP: Record<string, string> = {
   insufficient_balance: 'Saldo insuficiente. Recarga energía.',
   'No autenticado': 'Sesión expirada. Vuelve a iniciar sesión.',
   'Charger not found': 'Cargador no encontrado.',
-  charger_no_response: 'El cargador no respondió. Verifica que el cable esté conectado e inténtalo de nuevo.',
 }
-
-/**
- * Estado OCPP -> estado de la app. "Preparing" = cable conectado esperando inicio: se puede iniciar.
- * SuspendedEV/EVSE y Finishing = conector en uso.
- */
-function normalizeStatus(status: string | null): string {
-  switch (status) {
-    case 'Preparing': return 'Available'
-    case 'SuspendedEV': case 'SuspendedEVSE': case 'Finishing': return 'Charging'
-    default: return status || 'Offline'
-  }
-}
-const CONNECTOR_FREE = ['Available', 'Preparing']
 
 function useCountdown(expiresAt: string | null | undefined) {
   const [secs, setSecs] = useState(0)
@@ -106,14 +89,10 @@ function ReserveModal({ charger, onConfirm, onCancel, loading }: {
   )
 }
 
-function StartChargeModal({ charger, connectors, onConfirm, onCancel, loading }: {
-  charger: Charger; connectors: ConnectorState[]; onConfirm: (mins: number | null, connectorId: number) => void; onCancel: () => void; loading: boolean
+function StartChargeModal({ charger, onConfirm, onCancel, loading }: {
+  charger: Charger; onConfirm: (mins: number | null) => void; onCancel: () => void; loading: boolean
 }) {
   const [duration, setDuration] = useState<number | null>(60)
-  const count = Math.max(1, Number(charger.connector_count) || 1)
-  const connStatus = (n: number) => connectors.find(c => c.connector_id === n)?.status ?? null
-  const firstFree = Array.from({ length: count }, (_, i) => i + 1).find(n => CONNECTOR_FREE.includes(connStatus(n) || '')) ?? 1
-  const [connectorId, setConnectorId] = useState<number>(firstFree)
   const OPTIONS: { label: string; value: number | null }[] = [
     { label: '30 min', value: 30 },
     { label: '1 hora', value: 60 },
@@ -126,24 +105,6 @@ function StartChargeModal({ charger, connectors, onConfirm, onCancel, loading }:
         <div className="text-3xl mb-3">⚡</div>
         <h2 className="text-xl font-bold text-white mb-1">Iniciar carga</h2>
         <p className="text-gray-400 text-sm mb-5">{charger.name || charger.id}</p>
-        {count > 1 && (
-          <>
-            <p className="text-gray-500 text-xs mb-3">¿En qué conector conectaste tu auto?</p>
-            <div className="flex gap-2 mb-5">
-              {Array.from({ length: count }, (_, i) => i + 1).map(n => {
-                const st = connStatus(n)
-                const free = st == null || CONNECTOR_FREE.includes(st)
-                return (
-                  <button key={n} onClick={() => free && setConnectorId(n)} disabled={!free}
-                    className={`flex-1 py-3 rounded-2xl text-sm font-semibold transition-all ${connectorId === n ? 'bg-green-600 text-white' : free ? 'bg-gray-800 text-gray-400 hover:bg-gray-700' : 'bg-gray-800/50 text-gray-600'}`}>
-                    Conector {n}
-                    <span className="block text-[10px] font-normal opacity-80">{free ? 'Libre' : 'En uso'}</span>
-                  </button>
-                )
-              })}
-            </div>
-          </>
-        )}
         <p className="text-gray-500 text-xs mb-3">¿Por cuánto tiempo?</p>
         <div className="grid grid-cols-2 gap-2 mb-5">
           {OPTIONS.map(opt => (
@@ -162,7 +123,7 @@ function StartChargeModal({ charger, connectors, onConfirm, onCancel, loading }:
         )}
         <div className="flex gap-3">
           <button onClick={onCancel} className="flex-1 py-3 bg-gray-800 hover:bg-gray-700 text-white rounded-2xl text-sm font-medium transition-colors">Cancelar</button>
-          <button onClick={() => onConfirm(duration, connectorId)} disabled={loading}
+          <button onClick={() => onConfirm(duration)} disabled={loading}
             className="flex-1 py-3 bg-green-600 hover:bg-green-500 disabled:opacity-50 text-white font-semibold rounded-2xl text-sm transition-all active:scale-[0.98]">
             {loading ? <span className="flex items-center justify-center gap-1"><svg className="animate-spin h-4 w-4" fill="none" viewBox="0 0 24 24"><circle className="opacity-25" cx="12" cy="12" r="10" stroke="currentColor" strokeWidth="4"/><path className="opacity-75" fill="currentColor" d="M4 12a8 8 0 018-8V0C5.373 0 0 5.373 0 12h4z"/></svg></span> : 'Iniciar carga'}
           </button>
@@ -389,7 +350,6 @@ function MobileContent() {
   const router = useRouter()
   const params = useSearchParams()
   const [chargers, setChargers] = useState<Charger[]>([])
-  const [connectorsByCharger, setConnectorsByCharger] = useState<Record<string, ConnectorState[]>>({})
   const [loading, setLoading] = useState(true)
   const [loadingCharger, setLoadingCharger] = useState<string | null>(null)
   const [receipt, setReceipt] = useState<Receipt | null>(null)
@@ -449,20 +409,10 @@ function MobileContent() {
   }, [router, params, fetchReservations])
 
   async function fetchChargers() {
-    const [{ data: raw }, { data: conns }] = await Promise.all([
-      // '*' incluye connector_count sin fallar si la migración aún no se aplicó
-      supabase.from('chargers').select('*').order('name'),
-      supabase.from('charger_connectors').select('charger_id, connector_id, status'),
-    ])
-    const byCharger: Record<string, ConnectorState[]> = {}
-    for (const c of (conns ?? []) as Array<ConnectorState & { charger_id: string }>) {
-      (byCharger[c.charger_id] ||= []).push({ connector_id: c.connector_id, status: c.status })
-    }
-    setConnectorsByCharger(byCharger)
-    const data = raw?.map((c: any): Charger => ({
-      id: c.id, name: c.name, price_per_kwh: c.price_per_kwh, latitude: c.latitude, longitude: c.longitude,
-      address: c.address, connector_count: c.connector_count ?? 1, status: normalizeStatus(c.status),
-    }))
+    const { data } = await supabase
+      .from('chargers')
+      .select('id, name, status, price_per_kwh, latitude, longitude, address')
+      .order('name')
     if (data) {
       setChargers(data)
       // Check reservations for available chargers
@@ -495,9 +445,6 @@ function MobileContent() {
       } catch {}
     }
     setActiveSession(null)
-    if (row && row.status === 'failed') {
-      setToast({ msg: 'El cargador no inició la carga. No se descontó nada de tu saldo.', type: 'info' })
-    }
     if (row && row.status === 'completed') {
       setSummary({
         chargerName,
@@ -546,14 +493,14 @@ function MobileContent() {
     finally { setStopping(false) }
   }
 
-  async function startCharge(chargerId: string, durationMinutes?: number | null, connectorId = 1) {
+  async function startCharge(chargerId: string, durationMinutes?: number | null) {
     setLoadingCharger(chargerId)
     setStartChargeModal(null)
     setQrConfirm(null)
     try {
       const { data: { session } } = await supabase.auth.getSession()
       if (!session) { router.push('/mobile/login'); return }
-      const body: Record<string, unknown> = { chargerId, connectorId }
+      const body: Record<string, unknown> = { chargerId }
       if (durationMinutes) body.durationMinutes = durationMinutes
       const res = await fetch('/api/charging/start', {
         method: 'POST',
@@ -562,7 +509,7 @@ function MobileContent() {
       })
       const data = await res.json()
       if (res.status === 402) { setToast({ msg: 'Saldo insuficiente.', type: 'error' }); setTimeout(() => router.push('/wallet'), 1800); return }
-      if (!res.ok) { setToast({ msg: ERROR_MAP[data.error] || data.message || 'Error al iniciar carga', type: 'error' }); return }
+      if (!res.ok) { setToast({ msg: ERROR_MAP[data.error] || 'Error al iniciar carga', type: 'error' }); return }
       // Cancel any reservation for this charger
       const myRes = myReservations.find(r => r.charger_id === chargerId)
       if (myRes) {
@@ -645,9 +592,8 @@ function MobileContent() {
       {startChargeModal && (
         <StartChargeModal
           charger={startChargeModal}
-          connectors={connectorsByCharger[startChargeModal.id] ?? []}
           loading={loadingCharger === startChargeModal.id}
-          onConfirm={(mins, connectorId) => startCharge(startChargeModal.id, mins, connectorId)}
+          onConfirm={mins => startCharge(startChargeModal.id, mins)}
           onCancel={() => setStartChargeModal(null)}
         />
       )}

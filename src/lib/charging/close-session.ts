@@ -103,13 +103,7 @@ export async function closeAndBillSession(
     return { alreadyClosed: true, sessionId: session.id, energyKwh, energyEstimated, kwhCharged: 0, kwhBalance: null, durationSeconds }
   }
 
-  // Estado del cargador: solo se libera si no le queda otra carga abierta (otro conector). El estado
-  // exacto por conector lo manda el CSMS con StatusNotification.
-  const { data: stillOpen } = await supabase.from('charging_sessions').select('id')
-    .eq('charger_id', session.charger_id).eq('status', 'active').limit(1)
-  if (!stillOpen || stillOpen.length === 0) {
-    await supabase.from('chargers').update({ status: 'Available' }).eq('id', session.charger_id).eq('status', 'Charging')
-  }
+  await supabase.from('chargers').update({ status: 'Available' }).eq('id', session.charger_id)
 
   if (!session.user_id || energyKwh <= 0) {
     if (measured == null) console.warn(`[billing] Sesión ${session.id} cerrada sin lectura de medidor: no se cobró`)
@@ -153,20 +147,19 @@ export async function reconcileLateStop(
   chargerId: string,
   meterStart: number | null | undefined,
   meterStop: number | null | undefined,
-  maxAgeHours = 48,
-  connectorId: number | null = null
+  maxAgeHours = 48
 ): Promise<ReconcileResult | null> {
   if (meterStop == null || meterStop <= 0) return null
   const since = new Date(Date.now() - maxAgeHours * 3600 * 1000).toISOString()
-  let q = supabase
+  const { data: rows } = await supabase
     .from('charging_sessions')
     .select('id, user_id, charger_id, charger_name, meter_start, energy_kwh, stop_reason')
     .eq('charger_id', chargerId)
     .eq('status', 'completed')
     .is('meter_stop', null)
     .gte('ended_at', since)
-  if (connectorId) q = q.eq('connector_id', connectorId)
-  const { data: rows } = await q.order('ended_at', { ascending: false }).limit(1)
+    .order('ended_at', { ascending: false })
+    .limit(1)
   const s = rows?.[0]
   if (!s) return null
 

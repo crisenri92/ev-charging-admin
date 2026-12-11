@@ -25,7 +25,7 @@ async function getAuthUser(req: NextRequest) {
 }
 
 /** Envía RemoteStartTransaction al servidor OCPP (ev-charging-csms). Lanza si el cargador no acepta. */
-async function sendRemoteStart(chargerId: string, idTag: string, connectorId: number): Promise<void> {
+async function sendRemoteStart(chargerId: string, idTag: string): Promise<void> {
   const ocppServerUrl = process.env.OCPP_SERVER_URL
   if (!ocppServerUrl) {
     console.warn('[Charging Start] OCPP_SERVER_URL not set – skipping RemoteStart')
@@ -37,9 +37,7 @@ async function sendRemoteStart(chargerId: string, idTag: string, connectorId: nu
       'Content-Type': 'application/json',
       'Authorization': `Bearer ${process.env.OCPP_API_SECRET || 'ev-admin-2024'}`,
     },
-    body: JSON.stringify({ connectorId, idTag: idTag.substring(0, 20) }),
-    // El CSMS espera hasta 30 s la respuesta del cargador
-    signal: AbortSignal.timeout(35000),
+    body: JSON.stringify({ connectorId: 1, idTag: idTag.substring(0, 20) }),
   })
   if (!res.ok) {
     const body = await res.json().catch(() => ({}))
@@ -56,11 +54,8 @@ async function sendRemoteStart(chargerId: string, idTag: string, connectorId: nu
 
 export async function POST(req: NextRequest) {
   try {
-    const { chargerId, durationMinutes, connectorId: rawConnector } = await req.json()
+    const { chargerId, durationMinutes } = await req.json()
     const user = await getAuthUser(req)
-    if (!chargerId || typeof chargerId !== 'string') {
-      return NextResponse.json({ error: 'charger_not_found', message: 'Cargador no encontrado.' }, { status: 404 })
-    }
     const supabase = supabaseAdmin()
 
     // Validar que el usuario no tenga ya una sesión activa
@@ -113,17 +108,7 @@ export async function POST(req: NextRequest) {
       .from('chargers')
       .select('*')
       .eq('id', chargerId)
-      .maybeSingle()
-    if (!charger) {
-      return NextResponse.json({ error: 'charger_not_found', message: 'Cargador no encontrado.' }, { status: 404 })
-    }
-
-    // Conector: 1 por defecto; en cargadores de varios conectores la app envía el elegido
-    const connectorCount = Math.max(1, Number(charger.connector_count) || 1)
-    const connectorId = rawConnector == null ? 1 : Number(rawConnector)
-    if (!Number.isInteger(connectorId) || connectorId < 1 || connectorId > connectorCount) {
-      return NextResponse.json({ error: 'invalid_connector', message: 'Conector inválido.' }, { status: 400 })
-    }
+      .single()
 
     const { price: dynamicPrice, ruleName } = await getCurrentPrice(process.env.SUPABASE_SERVICE_ROLE_KEY!)
     const pricePerKwh = dynamicPrice || charger?.price_per_kwh || 0.15
@@ -146,7 +131,6 @@ export async function POST(req: NextRequest) {
       user_id: user.id,
       charger_id: chargerId,
       charger_name: charger?.name || chargerId,
-      connector_id: connectorId,
       status: 'active',
       started_at: now.toISOString(),
     }
@@ -165,19 +149,16 @@ export async function POST(req: NextRequest) {
     }
 
     if (error) {
-      // Índice único: ya hay una sesión abierta en este conector
+      // Índice único: ya hay una sesión abierta en este cargador
       if ((error as any).code === '23505') {
-        return NextResponse.json({
-          error: 'charger_busy',
-          message: connectorCount > 1 ? `El conector ${connectorId} ya tiene una carga en curso.` : 'El cargador ya tiene una carga en curso.',
-        }, { status: 409 })
+        return NextResponse.json({ error: 'charger_busy', message: 'El cargador ya tiene una carga en curso.' }, { status: 409 })
       }
       return NextResponse.json({ error: error.message }, { status: 500 })
     }
 
     // Enviar RemoteStartTransaction al cargador físico via CSMS
     try {
-      await sendRemoteStart(chargerId, user.id, connectorId)
+      await sendRemoteStart(chargerId, user.id)
     } catch (ocppErr: any) {
       console.error('[Charging Start] OCPP RemoteStart failed:', ocppErr.message, ocppErr.body)
       // Si el cargador no está conectado al CSMS, revertir y devolver error claro
@@ -195,24 +176,15 @@ export async function POST(req: NextRequest) {
           { status: 503 }
         )
       }
-      // Sin respuesta del cargador (timeout del CSMS, red, 5xx). Antes la sesión quedaba 'active' durante
-      // horas (hasta expires_at) bloqueando el conector y mostrando "cargando" sin carga real.
-      // Ahora se elimina: si el cargador sí aceptó tarde, su StartTransaction no encuentra sesión y se
-      // rechaza (Invalid), así que nunca carga sin sesión que cobrar. El usuario puede reintentar.
-      const { data: removed } = await supabase.from('charging_sessions').delete()
-        .eq('id', session.id).is('charging_started_at', null).select('id')
-      if (!removed || removed.length === 0) {
-        // El cargador alcanzó a iniciar (StartTransaction llegó): la carga sigue normal
-        console.warn('[Charging Start] Sin respuesta al RemoteStart pero la carga ya inició: se mantiene')
-      } else return NextResponse.json(
-        { error: 'charger_no_response', message: 'El cargador no respondió. Verifica que el cable esté conectado e inténtalo de nuevo.' },
-        { status: 504 }
-      )
+      // Otros errores OCPP: seguir igual (la sesión queda en DB)
+      console.warn('[Charging Start] Continuing despite OCPP error')
     }
 
-    // El estado del cargador lo actualiza el CSMS con cada StatusNotification (por conector). Ya no se
-    // marca "Charging" aquí: con varios conectores bloqueaba los demás, y si el cargador nunca arrancaba
-    // quedaba "En uso" sin carga.
+    // Actualizar estado del cargador a Charging
+    await supabase
+      .from('chargers')
+      .update({ status: 'Charging' })
+      .eq('id', chargerId)
 
     if (authorization) {
       await supabase
@@ -230,7 +202,6 @@ export async function POST(req: NextRequest) {
 
     return NextResponse.json({
       sessionId: session.id,
-      connectorId,
       kwhBalance: balance,
       estimatedMinutes: kwhToEstimatedMinutes(balance, maxPowerKw),
       chargerName: charger?.name,
