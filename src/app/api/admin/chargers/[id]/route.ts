@@ -10,10 +10,16 @@ export async function PATCH(
   if (!isAdminRequest(req)) return NextResponse.json({ error: 'No autorizado' }, { status: 401 })
   const { id } = await params
   const body = await req.json()
-  const allowed = ['name', 'price_per_kwh', 'status', 'firmware', 'serial_number']
+  const allowed = ['name', 'price_per_kwh', 'status', 'firmware', 'serial_number', 'max_power_kw', 'connector_count']
   const patch = Object.fromEntries(
     Object.entries(body).filter(([k]) => allowed.includes(k))
   )
+  if ('max_power_kw' in patch && !(Number(patch.max_power_kw) > 0 && Number(patch.max_power_kw) <= 350)) {
+    return NextResponse.json({ error: 'Potencia inválida (kW)' }, { status: 400 })
+  }
+  if ('connector_count' in patch && !(Number.isInteger(Number(patch.connector_count)) && Number(patch.connector_count) >= 1 && Number(patch.connector_count) <= 8)) {
+    return NextResponse.json({ error: 'Número de conectores inválido (1-8)' }, { status: 400 })
+  }
   if (Object.keys(patch).length === 0) {
     return NextResponse.json({ error: 'Sin campos validos para actualizar' }, { status: 400 })
   }
