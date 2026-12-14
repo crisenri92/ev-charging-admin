@@ -44,12 +44,22 @@ function EditModal({ charger, onClose, onSave }: { charger: Charger; onClose: ()
 
   const save = async () => {
     setSaving(true)
-    await supabase.from('chargers').update({
-      name: form.name || null,
-      price_per_kwh: form.price_per_kwh ? Number(form.price_per_kwh) : null,
-    }).eq('id', charger.id)
-    toast('Cargador actualizado')
+    // RLS ya no permite escribir chargers desde el navegador: se usa la ruta de servidor (service role + auth admin)
+    const res = await fetch(`/api/admin/chargers/${encodeURIComponent(charger.id)}`, {
+      method: 'PATCH',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({
+        name: form.name || null,
+        price_per_kwh: form.price_per_kwh ? Number(form.price_per_kwh) : null,
+      }),
+    })
     setSaving(false)
+    if (!res.ok) {
+      const err = await res.json().catch(() => ({}))
+      toast(`Error al actualizar: ${err.error ?? res.status}`, 'error')
+      return
+    }
+    toast('Cargador actualizado')
     onSave()
     onClose()
   }
@@ -164,20 +174,34 @@ export default function ChargersPage() {
   }, [fetchChargers])
 
   const handleDelete = async (id: string) => {
-    await supabase.from('chargers').delete().eq('id', id)
-    toast('Cargador eliminado')
+    const res = await fetch(`/api/admin/chargers/${encodeURIComponent(id)}`, { method: 'DELETE' })
     setDeleteTarget(null)
+    if (!res.ok) {
+      const err = await res.json().catch(() => ({}))
+      toast(`Error al eliminar: ${err.error ?? res.status}`, 'error')
+      return
+    }
+    toast('Cargador eliminado')
     fetchChargers()
   }
 
   const handleAdd = async () => {
     if (!newId.trim()) return
     setAdding(true)
-    await supabase.from('chargers').insert({ id: newId.trim(), status: 'Offline' })
+    const res = await fetch('/api/admin/chargers', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ id: newId.trim(), status: 'Offline' }),
+    })
+    setAdding(false)
+    if (!res.ok) {
+      const err = await res.json().catch(() => ({}))
+      toast(`Error al agregar: ${err.error ?? res.status}`, 'error')
+      return
+    }
     toast('Cargador agregado')
     setNewId('')
     setShowAdd(false)
-    setAdding(false)
     fetchChargers()
   }
 
