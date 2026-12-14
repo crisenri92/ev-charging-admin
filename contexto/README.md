@@ -9,12 +9,13 @@ Punto de entrada para personas y agentes de IA. Lee solo lo que la tarea necesit
 | [reglas.md](reglas.md) | Siempre, antes de cambiar algo |
 | [decisiones.md](decisiones.md) | Antes de cambiar cómo funciona algo |
 | [pendientes.md](pendientes.md) | Para saber qué está roto o sin confirmar |
-| [specs/](specs/README.md) | Para pedir o implementar un cambio |
+| [../specs/](../specs/) | Para pedir o implementar un cambio (Spec Kit) |
 
 ## Flujo de trabajo
-1. Escribir la spec en `specs/` a partir de `specs/_plantilla.md`.
-2. Aprobarla.
-3. Planear e implementar en una rama, con pasos pequeños.
+Se usa Spec Kit. Los principios están en `.specify/memory/constitution.md`.
+1. `/speckit-specify`, luego `/speckit-clarify`.
+2. `/speckit-plan` y `/speckit-tasks`; se aprueba el plan.
+3. `/speckit-implement` en una rama.
 4. Probar y abrir un PR.
 5. En el mismo PR, actualizar los documentos de esta carpeta que hayan cambiado.
 
