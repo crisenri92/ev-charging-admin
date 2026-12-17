@@ -31,10 +31,10 @@ const STARTABLE = new Set(['available', 'preparing'])
 const isStartable = (status?: string | null) => STARTABLE.has((status || '').toLowerCase())
 
 const STATUS_COLOR: Record<string, string> = {
-  available: 'bg-green-500', preparing: 'bg-green-500', charging: 'bg-yellow-500', offline: 'bg-red-500', unavailable: 'bg-gray-600',
+  available: 'bg-green-500', preparing: 'bg-green-500', charging: 'bg-yellow-500', suspendedev: 'bg-yellow-500', suspendedevse: 'bg-yellow-500', finishing: 'bg-yellow-500', offline: 'bg-red-500', unavailable: 'bg-gray-600', faulted: 'bg-red-500', unknown: 'bg-gray-500',
 }
 const STATUS_LABEL: Record<string, string> = {
-  available: 'Disponible', preparing: 'Cable conectado', charging: 'En uso', offline: 'Sin conexión', unavailable: 'No disponible',
+  available: 'Disponible', preparing: 'Cable conectado', charging: 'En uso', suspendedev: 'En uso', suspendedevse: 'En uso', finishing: 'Finalizando', offline: 'Sin conexión', unavailable: 'No disponible', faulted: 'Con falla', unknown: 'Conectando…',
 }
 const ERROR_MAP: Record<string, string> = {
   insufficient_balance: 'Saldo insuficiente. Recarga energía.',
@@ -415,11 +415,11 @@ function MobileContent() {
       fetch('/api/wallet/balance', { headers: { Authorization: `Bearer ${session.access_token}` } })
         .then(r => r.json()).then(d => setBalance(Number(d.kwh_balance ?? 0))).catch(() => {})
       fetchReservations(session.access_token)
-          supabase.from('charging_sessions').select('id, charger_id, started_at, charging_started_at, expires_at, chargers(name)').eq('user_id', session.user.id).eq('status', 'active').maybeSingle().then(({ data }) => {
+          supabase.from('charging_sessions').select('id, charger_id, started_at, charging_started_at, expires_at, charger_name').eq('user_id', session.user.id).eq('status', 'active').maybeSingle().then(({ data }) => {
             if (data) setActiveSession({
               id: data.id,
               charger_id: data.charger_id,
-              charger_name: (data.chargers as any)?.name || data.charger_id,
+              charger_name: data.charger_name || data.charger_id,
               started_at: data.started_at || new Date().toISOString(),
               charging_started_at: data.charging_started_at,
               expires_at: data.expires_at,
@@ -436,14 +436,14 @@ function MobileContent() {
         // Resincronizar la carga activa: la reanudada tras un corte de luz, una iniciada en otro
         // dispositivo o una que se perdió por un error de red siempre vuelven a aparecer con su botón Detener.
         const { data, error } = await supabase.from('charging_sessions')
-          .select('id, charger_id, started_at, charging_started_at, expires_at, chargers(name)')
+          .select('id, charger_id, started_at, charging_started_at, expires_at, charger_name')
           .eq('user_id', session.user.id).eq('status', 'active')
           .order('started_at', { ascending: false }).limit(1).maybeSingle()
         if (!error && data) {
           setActiveSession(s => s && s.id === data.id ? s : {
             id: data.id,
             charger_id: data.charger_id,
-            charger_name: (data.chargers as unknown as { name?: string } | null)?.name || data.charger_id,
+            charger_name: data.charger_name || data.charger_id,
             started_at: data.started_at || new Date().toISOString(),
             charging_started_at: data.charging_started_at,
             expires_at: data.expires_at,
@@ -541,7 +541,7 @@ function MobileContent() {
       const { data: { session } } = await supabase.auth.getSession()
       if (!session) return
       const { data } = await supabase.from('charging_sessions')
-        .select('id, charger_id, started_at, charging_started_at, expires_at, chargers(name)')
+        .select('id, charger_id, started_at, charging_started_at, expires_at, charger_name')
         .eq('user_id', session.user.id).eq('status', 'active').maybeSingle()
       if (!data) return
       clearInterval(iv)
@@ -550,7 +550,7 @@ function MobileContent() {
       setActiveSession({
         id: data.id,
         charger_id: data.charger_id,
-        charger_name: (data.chargers as unknown as { name?: string } | null)?.name || data.charger_id,
+        charger_name: data.charger_name || data.charger_id,
         started_at: data.started_at || new Date().toISOString(),
         charging_started_at: data.charging_started_at,
         expires_at: data.expires_at,
