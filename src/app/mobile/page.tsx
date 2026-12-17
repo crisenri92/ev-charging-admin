@@ -158,12 +158,21 @@ function fmtDuration(sec: number) {
 }
 
 function SummaryModal({ summary, onClose }: { summary: ChargeSummary; onClose: () => void }) {
+  // Sin energía medida no hubo cobro (se descuenta energy_kwh): no es una "carga finalizada".
+  const cancelled = summary.energyKwh <= 0
   return (
     <div className="fixed inset-0 bg-black/80 flex items-end justify-center z-50 p-4 pb-8">
       <div className="bg-gray-900 rounded-3xl p-6 w-full max-w-sm text-center border border-gray-800">
-        <div className="w-16 h-16 rounded-full bg-green-900/60 border-2 border-green-500 flex items-center justify-center text-3xl mx-auto mb-4">✅</div>
-        <h2 className="text-xl font-bold text-white mb-1">Carga finalizada</h2>
-        <p className="text-gray-400 text-sm mb-5">{summary.chargerName}</p>
+        {cancelled ? (
+          <div className="w-16 h-16 rounded-full bg-gray-800 border-2 border-gray-600 flex items-center justify-center text-3xl mx-auto mb-4">⏹️</div>
+        ) : (
+          <div className="w-16 h-16 rounded-full bg-green-900/60 border-2 border-green-500 flex items-center justify-center text-3xl mx-auto mb-4">✅</div>
+        )}
+        <h2 className="text-xl font-bold text-white mb-1">{cancelled ? 'Sesión cancelada' : 'Carga finalizada'}</h2>
+        <p className="text-gray-400 text-sm mb-1">{summary.chargerName}</p>
+        {cancelled
+          ? <p className="text-gray-300 text-sm mb-5">El vehículo no recibió energía. No se descontó saldo.</p>
+          : <div className="mb-4" />}
         <div className="bg-gray-800 rounded-2xl p-4 text-left space-y-3 mb-5">
           <div className="flex justify-between"><span className="text-gray-400 text-sm">Energía cargada</span><span className="text-white text-sm font-semibold">{summary.energyKwh.toFixed(2)} kWh{summary.estimated ? ' (estimado)' : ''}</span></div>
           <div className="flex justify-between"><span className="text-gray-400 text-sm">Duración</span><span className="text-white text-sm">{fmtDuration(summary.durationSeconds)}</span></div>
