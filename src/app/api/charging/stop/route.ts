@@ -58,7 +58,10 @@ export async function POST(req: NextRequest) {
       reason,
     })
 
-    if (!result.alreadyClosed && session.user_id) {
+    // Corte de luz / reinicio: el CSMS intenta reanudar y avisa el resultado (/api/charging/notify).
+    // Un "Carga completada" aquí sería engañoso.
+    const powerCut = reason === 'PowerLoss' || reason === 'Reboot'
+    if (!result.alreadyClosed && session.user_id && !powerCut) {
       try {
         await fetch(`${APP_URL}/api/push/send`, {
           method: 'POST',

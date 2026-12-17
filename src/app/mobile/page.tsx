@@ -18,7 +18,7 @@ interface Charger {
   address: string | null
 }
 interface Receipt { chargerName: string; balance: number; sessionId: string; startedAt: string }
-interface ChargeSummary { chargerName: string; energyKwh: number; durationSeconds: number; kwhBalance: number | null; estimated: boolean }
+interface ChargeSummary { chargerName: string; energyKwh: number; durationSeconds: number; kwhBalance: number | null; estimated: boolean; powerLoss?: boolean }
 interface Reservation { id: string; charger_id: string; charger_name: string; expires_at: string; duration_minutes: number }
 interface ActiveSession { id?: string; charger_id: string; charger_name: string; started_at: string; charging_started_at?: string | null; expires_at?: string | null }
 
@@ -174,16 +174,20 @@ function SummaryModal({ summary, onClose }: { summary: ChargeSummary; onClose: (
   return (
     <div className="fixed inset-0 bg-black/80 flex items-end justify-center z-50 p-4 pb-8">
       <div className="bg-gray-900 rounded-3xl p-6 w-full max-w-sm text-center border border-gray-800">
-        {cancelled ? (
+        {summary.powerLoss ? (
+          <div className="w-16 h-16 rounded-full bg-yellow-900/60 border-2 border-yellow-500 flex items-center justify-center text-3xl mx-auto mb-4">⚡</div>
+        ) : cancelled ? (
           <div className="w-16 h-16 rounded-full bg-gray-800 border-2 border-gray-600 flex items-center justify-center text-3xl mx-auto mb-4">⏹️</div>
         ) : (
           <div className="w-16 h-16 rounded-full bg-green-900/60 border-2 border-green-500 flex items-center justify-center text-3xl mx-auto mb-4">✅</div>
         )}
-        <h2 className="text-xl font-bold text-white mb-1">{cancelled ? 'Sesión cancelada' : 'Carga finalizada'}</h2>
+        <h2 className="text-xl font-bold text-white mb-1">{summary.powerLoss ? 'Carga interrumpida' : cancelled ? 'Sesión cancelada' : 'Carga finalizada'}</h2>
         <p className="text-gray-400 text-sm mb-1">{summary.chargerName}</p>
-        {cancelled
-          ? <p className="text-gray-300 text-sm mb-5">El vehículo no recibió energía. No se descontó saldo.</p>
-          : <div className="mb-4" />}
+        {summary.powerLoss
+          ? <p className="text-yellow-300 text-sm mb-4 mt-3 text-left bg-yellow-900/30 border border-yellow-700/50 rounded-xl p-3">Se cortó la energía en el cargador. Si tu auto sigue enchufado, la carga se reanudará sola cuando vuelva la luz (hasta 15 min). Solo se cobró la energía entregada.</p>
+          : cancelled
+            ? <p className="text-gray-300 text-sm mb-5">El vehículo no recibió energía. No se descontó saldo.</p>
+            : <div className="mb-4" />}
         <div className="bg-gray-800 rounded-2xl p-4 text-left space-y-3 mb-5">
           <div className="flex justify-between"><span className="text-gray-400 text-sm">Energía cargada</span><span className="text-white text-sm font-semibold">{summary.energyKwh.toFixed(2)} kWh{summary.estimated ? ' (estimado)' : ''}</span></div>
           <div className="flex justify-between"><span className="text-gray-400 text-sm">Duración</span><span className="text-white text-sm">{fmtDuration(summary.durationSeconds)}</span></div>
@@ -390,6 +394,8 @@ function MobileContent() {
   const [activeSession, setActiveSession] = useState<ActiveSession | null>(null)
   const [stopping, setStopping] = useState(false)
   const [summary, setSummary] = useState<ChargeSummary | null>(null)
+  // Sesión cortada por falta de energía: se busca la sesión reanudada durante 20 min
+  const [watchResumeFrom, setWatchResumeFrom] = useState<string | null>(null)
   const [searchQuery, setSearchQuery] = useState('')
   const [showOnlyAvailable, setShowOnlyAvailable] = useState(false)
 
@@ -458,7 +464,7 @@ function MobileContent() {
   const showSummaryFor = useCallback(async (sessionId: string, chargerName: string) => {
     const { data: { session } } = await supabase.auth.getSession()
     const { data: row } = await supabase.from('charging_sessions')
-      .select('status, energy_kwh, duration_seconds, stop_reason').eq('id', sessionId).maybeSingle()
+      .select('status, energy_kwh, duration_seconds, stop_reason, ended_at').eq('id', sessionId).maybeSingle()
     let kwhBalance: number | null = null
     if (session) {
       try {
@@ -475,7 +481,13 @@ function MobileContent() {
         durationSeconds: Number(row.duration_seconds ?? 0),
         kwhBalance,
         estimated: String(row.stop_reason || '').includes('estimad'),
+        powerLoss: /^(PowerLoss|Reboot)/.test(String(row.stop_reason || '')),
       })
+      // Corte de luz: el servidor reanuda solo si el cable sigue puesto. Vigilar la sesión nueva.
+      if (/^(PowerLoss|Reboot)/.test(String(row.stop_reason || ''))) setWatchResumeFrom(sessionId)
+    }
+    if (row && row.status === 'failed' && String(row.stop_reason || '').startsWith('NoStartTransaction')) {
+      setToast({ msg: 'No se detectó tu vehículo en 5 minutos. La carga se canceló sin cobro; puedes iniciarla otra vez.', type: 'info' })
     }
     fetchChargers()
   }, [])
@@ -495,6 +507,33 @@ function MobileContent() {
     }, 10000)
     return () => clearInterval(iv)
   }, [activeId, activeName, showSummaryFor])
+
+  useEffect(() => {
+    if (!watchResumeFrom || activeId) return
+    const until = Date.now() + 20 * 60 * 1000
+    const iv = setInterval(async () => {
+      if (Date.now() > until) { clearInterval(iv); setWatchResumeFrom(null); return }
+      const { data: { session } } = await supabase.auth.getSession()
+      if (!session) return
+      const { data } = await supabase.from('charging_sessions')
+        .select('id, charger_id, started_at, charging_started_at, expires_at, chargers(name)')
+        .eq('user_id', session.user.id).eq('status', 'active').maybeSingle()
+      if (!data) return
+      clearInterval(iv)
+      setWatchResumeFrom(null)
+      setSummary(null)
+      setActiveSession({
+        id: data.id,
+        charger_id: data.charger_id,
+        charger_name: (data.chargers as unknown as { name?: string } | null)?.name || data.charger_id,
+        started_at: data.started_at || new Date().toISOString(),
+        charging_started_at: data.charging_started_at,
+        expires_at: data.expires_at,
+      })
+      setToast({ msg: 'Volvió la luz: tu carga se reanudó automáticamente.', type: 'success' })
+    }, 15000)
+    return () => clearInterval(iv)
+  }, [watchResumeFrom, activeId])
 
   async function stopCharge() {
     if (!activeSession || stopping) return
