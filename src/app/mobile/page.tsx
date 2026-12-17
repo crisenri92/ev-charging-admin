@@ -12,6 +12,7 @@ interface Charger {
   id: string
   name: string | null
   status: string | null
+  is_test?: boolean | null
   price_per_kwh: number | null
   latitude: number | null
   longitude: number | null
@@ -432,11 +433,14 @@ function MobileContent() {
   }, [router, params, fetchReservations])
 
   async function fetchChargers() {
-    const { data } = await supabase
+    let { data } = await supabase
       .from('chargers')
-      .select('id, name, status, price_per_kwh, latitude, longitude, address')
+      // '*' en vez de lista de columnas: así no falla si la migración is_test aún no se aplicó.
+      .select('*')
       .order('name')
     if (data) {
+      // Los cargadores de prueba (chargers.is_test) no se muestran a los clientes.
+      data = data.filter((c: Charger) => !c.is_test)
       setChargers(data)
       // Check reservations for available chargers
       const available = data.filter(c => (c.status || '').toLowerCase() === 'available')
