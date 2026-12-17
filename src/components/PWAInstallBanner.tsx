@@ -55,7 +55,7 @@ export default function PWAInstallBanner() {
         </svg>
       </div>
       <div className="flex-1 min-w-0">
-        <p className="text-white text-sm font-semibold">Instalar EV Charging</p>
+        <p className="text-white text-sm font-semibold">Instalar RecargaT</p>
         {isIOS ? (
           <p className="text-blue-300 text-xs mt-0.5">Toca <span className="font-bold">⎋ Compartir</span> → "Agregar a pantalla de inicio"</p>
         ) : (

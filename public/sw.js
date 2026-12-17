@@ -11,7 +11,7 @@ self.addEventListener('push', event => {
       { action: 'open', title: 'Ver detalle' }
     ]
   }
-  event.waitUntil(self.registration.showNotification(data.title || 'EV Charging', options))
+  event.waitUntil(self.registration.showNotification(data.title || 'RecargaT', options))
 })
 
 self.addEventListener('notificationclick', event => {

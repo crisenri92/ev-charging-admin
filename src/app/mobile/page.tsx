@@ -293,15 +293,18 @@ function ActiveSessionBanner({ session, onStop, stopping }: { session: ActiveSes
   const rm = Math.floor((remaining % 3600) / 60)
   const rs = remaining % 60
 
+  // Hasta que el cargador confirme el inicio real (StartTransaction) la sesión está
+  // esperando el cable: se muestra en ámbar para no decir "Cargando" sin energía.
+  const waiting = !session.charging_started_at
   return (
-    <div className="mx-4 mb-3 bg-green-900/20 border border-green-700/40 rounded-2xl p-4">
+    <div className={`mx-4 mb-3 rounded-2xl p-4 border ${waiting ? 'bg-amber-900/20 border-amber-700/40' : 'bg-green-900/20 border-green-700/40'}`}>
       <div className="flex items-center justify-between">
         <div className="flex items-center gap-3">
-          <div className="w-10 h-10 bg-green-900/40 rounded-xl flex items-center justify-center">
-            <svg className="w-5 h-5 text-green-400 animate-pulse" fill="currentColor" viewBox="0 0 24 24"><path fillRule="evenodd" d="M14.615 1.595a.75.75 0 01.359.852L12.982 9.75h7.268a.75.75 0 01.548 1.262l-10.5 11.25a.75.75 0 01-1.272-.71l1.992-7.302H3.268a.75.75 0 01-.548-1.262l10.5-11.25a.75.75 0 01.913-.143z" clipRule="evenodd" /></svg>
+          <div className={`w-10 h-10 rounded-xl flex items-center justify-center ${waiting ? 'bg-amber-900/40' : 'bg-green-900/40'}`}>
+            <svg className={`w-5 h-5 animate-pulse ${waiting ? 'text-amber-400' : 'text-green-400'}`} fill="currentColor" viewBox="0 0 24 24"><path fillRule="evenodd" d="M14.615 1.595a.75.75 0 01.359.852L12.982 9.75h7.268a.75.75 0 01.548 1.262l-10.5 11.25a.75.75 0 01-1.272-.71l1.992-7.302H3.268a.75.75 0 01-.548-1.262l10.5-11.25a.75.75 0 01.913-.143z" clipRule="evenodd" /></svg>
           </div>
           <div>
-            <p className="text-green-400 text-xs font-semibold uppercase tracking-wide">Cargando ahora</p>
+            <p className={`text-xs font-semibold uppercase tracking-wide ${waiting ? 'text-amber-400' : 'text-green-400'}`}>{waiting ? 'Esperando conexión' : 'Cargando ahora'}</p>
             <p className="text-white text-sm font-medium mt-0.5">{session.charger_name}</p>
           </div>
         </div>
@@ -318,8 +321,8 @@ function ActiveSessionBanner({ session, onStop, stopping }: { session: ActiveSes
           )}
         </div>
       </div>
-      {!session.charging_started_at && (
-        <p className="text-yellow-400/90 text-xs mt-3">Esperando que el cargador inicie… conecta el cable al vehículo.</p>
+      {waiting && (
+        <p className="text-amber-400/90 text-xs mt-3">Esperando que el cargador inicie… conecta el cable al vehículo.</p>
       )}
       <button onClick={onStop} disabled={stopping}
         className="mt-3 w-full py-2.5 bg-red-600/90 hover:bg-red-500 disabled:opacity-60 text-white text-sm font-semibold rounded-xl transition-all">
@@ -732,10 +735,16 @@ function MobileContent() {
             </div>
           )}
 
-          {available.length === 0 && (
+          {/* Si el usuario tiene una carga activa, su tarjeta ya explica el estado: no
+              mostrar "Sin cargadores disponibles" por el cargador que él mismo ocupa. */}
+          {available.length === 0 && !activeSession && (
             <div className="bg-gray-900 rounded-2xl p-8 text-center border border-gray-800">
               <p className="text-3xl mb-3">🔌</p>
-              <p className="text-white font-medium mb-1">Sin cargadores disponibles</p>
+              <p className="text-white font-medium mb-1">
+                {unavailable.some(c => (c.status || '').toLowerCase() === 'charging')
+                  ? 'Todos los cargadores están en uso'
+                  : 'Sin cargadores disponibles'}
+              </p>
               <p className="text-gray-500 text-sm">El sistema verifica automáticamente cada 15 segundos</p>
             </div>
           )}
