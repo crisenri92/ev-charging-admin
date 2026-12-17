@@ -22,16 +22,27 @@ interface ChargeSummary { chargerName: string; energyKwh: number; durationSecond
 interface Reservation { id: string; charger_id: string; charger_name: string; expires_at: string; duration_minutes: number }
 interface ActiveSession { id?: string; charger_id: string; charger_name: string; started_at: string; charging_started_at?: string | null; expires_at?: string | null }
 
+// OCPP "Preparing" sin transacción = cable conectado esperando autorización: es el flujo
+// normal (enchufar y luego iniciar desde la app). Se puede iniciar igual que "Available".
+// Si en realidad otro usuario ya tiene una sesión abierta en ese cargador, /api/charging/start
+// lo rechaza por el índice único (charger_busy).
+const STARTABLE = new Set(['available', 'preparing'])
+const isStartable = (status?: string | null) => STARTABLE.has((status || '').toLowerCase())
+
 const STATUS_COLOR: Record<string, string> = {
-  available: 'bg-green-500', charging: 'bg-yellow-500', offline: 'bg-red-500', unavailable: 'bg-gray-600',
+  available: 'bg-green-500', preparing: 'bg-green-500', charging: 'bg-yellow-500', offline: 'bg-red-500', unavailable: 'bg-gray-600',
 }
 const STATUS_LABEL: Record<string, string> = {
-  available: 'Disponible', charging: 'En uso', offline: 'Sin conexión', unavailable: 'No disponible',
+  available: 'Disponible', preparing: 'Cable conectado', charging: 'En uso', offline: 'Sin conexión', unavailable: 'No disponible',
 }
 const ERROR_MAP: Record<string, string> = {
   insufficient_balance: 'Saldo insuficiente. Recarga energía.',
   'No autenticado': 'Sesión expirada. Vuelve a iniciar sesión.',
   'Charger not found': 'Cargador no encontrado.',
+  charger_busy: 'Este cargador ya está en uso por otra persona.',
+  charger_rejected: 'El cargador rechazó el inicio. Verifica el cable e inténtalo de nuevo.',
+  charger_not_connected: 'El cargador no está conectado. Inténtalo en unos minutos.',
+  active_session_exists: 'Ya tienes una carga activa.',
 }
 
 function useCountdown(expiresAt: string | null | undefined) {
@@ -190,7 +201,7 @@ function QrConfirmModal({ chargerId, charger, onConfirm, onCancel, loading }: {
   chargerId: string; charger: Charger | undefined; onConfirm: () => void; onCancel: () => void; loading: boolean
 }) {
   const st = (charger?.status || '').toLowerCase()
-  const available = st === 'available'
+  const available = isStartable(st)
   return (
     <div className="fixed inset-0 bg-black/80 flex items-end justify-center z-50 p-4 pb-8">
       <div className="bg-gray-900 rounded-3xl p-6 w-full max-w-sm text-center border border-gray-800">
@@ -223,7 +234,7 @@ function ChargerCard({ charger, onStart, onReserve, onCancelReservation, loading
   myReservation?: Reservation | null; hasOtherReservation?: boolean
 }) {
   const st = (charger.status || '').toLowerCase()
-  const available = st === 'available'
+  const available = isStartable(st)
   const isReservedByMe = !!myReservation
   const isReservedByOther = !isReservedByMe && !!hasOtherReservation
 
@@ -262,7 +273,7 @@ function ChargerCard({ charger, onStart, onReserve, onCancelReservation, loading
               className="px-3 py-2 bg-green-600 hover:bg-green-500 active:scale-[0.96] disabled:opacity-50 text-white text-sm font-semibold rounded-xl transition-all">
               {loading ? <svg className="animate-spin h-4 w-4" fill="none" viewBox="0 0 24 24"><circle className="opacity-25" cx="12" cy="12" r="10" stroke="currentColor" strokeWidth="4"/><path className="opacity-75" fill="currentColor" d="M4 12a8 8 0 018-8V0C5.373 0 0 5.373 0 12h4z"/></svg> : 'Cargar'}
             </button>
-            {!isReservedByMe && (
+            {!isReservedByMe && st === 'available' && (
               <button onClick={onReserve}
                 className="px-3 py-2 bg-blue-900/40 hover:bg-blue-900/60 text-blue-400 text-xs font-medium rounded-xl transition-all border border-blue-800/40">
                 Reservar
@@ -580,11 +591,11 @@ function MobileContent() {
   const qrCharger = qrConfirm ? chargers.find(c => c.id === qrConfirm) : null
   const filtered = chargers.filter(c => {
         const matchesSearch = !searchQuery || (c.name || c.id).toLowerCase().includes(searchQuery.toLowerCase()) || (c.address || '').toLowerCase().includes(searchQuery.toLowerCase())
-        const matchesFilter = !showOnlyAvailable || (c.status || '').toLowerCase() === 'available'
+        const matchesFilter = !showOnlyAvailable || isStartable(c.status)
         return matchesSearch && matchesFilter
       })
-      const available = filtered.filter(c => (c.status || '').toLowerCase() === 'available')
-  const unavailable = filtered.filter(c => (c.status || '').toLowerCase() !== 'available')
+      const available = filtered.filter(c => isStartable(c.status))
+  const unavailable = filtered.filter(c => !isStartable(c.status))
   const mappableChargers = chargers.filter(c => c.latitude && c.longitude)
     .map(c => ({ id: c.id, name: c.name, status: c.status || 'unknown', location: c.address, lat: c.latitude!, lng: c.longitude! }))
 
