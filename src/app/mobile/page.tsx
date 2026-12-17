@@ -431,7 +431,26 @@ function MobileContent() {
     const iv = setInterval(async () => {
       fetchChargers()
       const { data: { session } } = await supabase.auth.getSession()
-      if (session) fetchReservations(session.access_token)
+      if (session) {
+        fetchReservations(session.access_token)
+        // Resincronizar la carga activa: la reanudada tras un corte de luz, una iniciada en otro
+        // dispositivo o una que se perdió por un error de red siempre vuelven a aparecer con su botón Detener.
+        const { data, error } = await supabase.from('charging_sessions')
+          .select('id, charger_id, started_at, charging_started_at, expires_at, chargers(name)')
+          .eq('user_id', session.user.id).eq('status', 'active')
+          .order('started_at', { ascending: false }).limit(1).maybeSingle()
+        if (!error && data) {
+          setActiveSession(s => s && s.id === data.id ? s : {
+            id: data.id,
+            charger_id: data.charger_id,
+            charger_name: (data.chargers as unknown as { name?: string } | null)?.name || data.charger_id,
+            started_at: data.started_at || new Date().toISOString(),
+            charging_started_at: data.charging_started_at,
+            expires_at: data.expires_at,
+          })
+          setSummary(null)
+        }
+      }
     }, 15000)
     const qrCharger = params.get('charger')
     if (qrCharger) setQrConfirm(qrCharger)
@@ -499,8 +518,10 @@ function MobileContent() {
   useEffect(() => {
     if (!activeId) return
     const iv = setInterval(async () => {
-      const { data } = await supabase.from('charging_sessions')
+      const { data, error } = await supabase.from('charging_sessions')
         .select('status, charging_started_at').eq('id', activeId).maybeSingle()
+      // Un error de red no significa que la carga terminó: no ocultar el botón Detener por eso
+      if (error) return
       if (!data) { setActiveSession(null); return }
       if (data.status === 'active') {
         if (data.charging_started_at) setActiveSession(s => s && s.id === activeId && !s.charging_started_at ? { ...s, charging_started_at: data.charging_started_at } : s)
