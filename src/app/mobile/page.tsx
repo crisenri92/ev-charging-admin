@@ -464,6 +464,9 @@ function MobileContent() {
       // Corte de luz: el servidor reanuda solo si el cable sigue puesto. Vigilar la sesión nueva.
       if (/^(PowerLoss|Reboot)/.test(String(row.stop_reason || ''))) setWatchResumeFrom(sessionId)
     }
+    if (row && row.status === 'failed' && String(row.stop_reason || '').startsWith('NoStartTransaction')) {
+      setToast({ msg: 'No se detectó tu vehículo en 5 minutos. La carga se canceló sin cobro; puedes iniciarla otra vez.', type: 'info' })
+    }
     fetchChargers()
   }, [])
 
