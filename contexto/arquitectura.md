@@ -1,6 +1,6 @@
 # Arquitectura de ev-charging-admin
 
-Mapa base del 10 de diciembre de 2026 (commit `3a2b6ae`). Actualizado el 13 de diciembre con los cambios hasta `9d7aabd` (rama `main`); se releyeron los archivos que cambiaron. Solo lectura: nada se ejecutó. 
+Mapa base del 10 de diciembre de 2026 (commit `3a2b6ae`). Actualizado el 18 de diciembre con los cambios de `main` hasta `7f1c5d5` (PR #30); se releyeron los archivos que cambiaron. Solo lectura: nada se ejecutó. 
 
 ## Resumen
 App Next.js 16 sobre Supabase que administra cargadores OCPP 1.6 y cobra cada carga con saldo prepagado en kWh. Desplegada en Railway (recargat.app).
@@ -16,6 +16,7 @@ App Next.js 16 sobre Supabase que administra cargadores OCPP 1.6 y cobra cada ca
 | CSMS `ev-charging-csms` | Servicio aparte en Railway, fuera del repositorio. Recibe el WebSocket del cargador; Next.js le manda remote-start y remote-stop por HTTP (`OCPP_SERVER_URL`) y él llama a `/api/charging/stop` con un secreto compartido. | `src/lib/charging/remote-stop.ts`, `src/app/api/charging/start/route.ts` |
 | `ocpp-server/` | Otro servidor OCPP (Node, Express, ws) con commits hasta el 3 de diciembre y cobro propio. Por confirmar si está desplegado. | `ocpp-server/index.js` |
 | Base de datos | Supabase con Auth, roles en `profiles`, migraciones SQL y saldo en `user_balances.kwh_balance`. | `supabase/` |
+| Avisos | `POST /api/charging/notify` (solo el CSMS, con su secreto) avisa por notificación web y por correo si una carga se reanudó o no tras un corte de luz. El correo solo sale si existe `RESEND_API_KEY`. | `src/app/api/charging/notify/route.ts`, `src/lib/push.ts`, `src/lib/email.ts` |
 | Operación | Sentry (recargat-app), monitoreo cada 30 minutos, respaldo diario cifrado (requiere el secreto `BACKUP_PASSPHRASE`) y workflow que llama a `stop-expired` cada 5 minutos. | `.github/workflows/` |
 
 Tarifa única: 0,15 USD por kWh (`PRICE_PER_KWH`, ajustable con la variable `BILLING_PRICE_PER_KWH`). Potencia nominal para estimar minutos: 7,2 kW (`CHARGER_POWER_KW`, variable `BILLING_CHARGER_POWER_KW`).
@@ -36,6 +37,11 @@ Cierres posibles, los tres terminan en `closeAndBillSession`:
 - Usuario: `POST /api/charging/user-stop` manda RemoteStop y espera el StopTransaction; si el cargador no responde, estima la energía por tiempo (solo si el cargador confirmó el inicio).
 - Vencimiento: el cron `stop-expired` cierra sesiones vencidas sin StopTransaction, estimando la energía por tiempo.
 
+Otros casos:
+- Inicio que no arranca: el mismo cron marca `failed`, sin cobro, las sesiones sin StartTransaction ni lecturas tras 5 minutos (`PENDING_START_TIMEOUT_MIN`).
+- Corte de luz: el CSMS intenta reanudar la carga; la nueva sesión guarda la anterior en `resumed_from`. Con motivo `PowerLoss` o `Reboot`, `/api/charging/stop` no envía "Carga completada".
+- App: cada 15 s vuelve a leer la carga activa del usuario. Muestra "Esperando conexión" hasta el StartTransaction, "Carga interrumpida" tras un corte y "Sesión cancelada" con 0 kWh; esas sesiones no cuentan como cargas completadas. Los cargadores con `chargers.is_test` se ocultan a los clientes.
+
 ## Datos
 - Saldo: `user_balances` (`kwh_balance`), `balance_transactions` (`kwh_amount`, `kwh_before`, `kwh_after`), `minute_packages`.
 - Pagos: `payments`, `deuna_transactions`, `charging_authorizations` (`004_payments_system.sql`).
@@ -44,5 +50,7 @@ Cierres posibles, los tres terminan en `closeAndBillSession`:
 - Del CSMS externo: `sessions` (la lee `remote-stop.ts`).
 - Migración `20261210_meter_live`: `meter_last`, `meter_last_at`, `limit_at`, `source` y `chargers.max_power_kw`. Por confirmar si está aplicada.
 - Migración `20261210_multiconector`: `transaction_id`, `connector_count`, índice de una sesión abierta por conector y sin escritura en `chargers` desde el navegador. Según el commit `9d7aabd` ya está aplicada, aunque el código multiconector se revirtió (PR #22).
+- Migración `20261217_reanudar`: `charging_sessions.resumed_from`. Por confirmar si está aplicada.
+- Migración `20261217_chargers_is_test`: `chargers.is_test`; marca `IOCHARGER-TEST` y `TESTBROWSER001`. Por confirmar si está aplicada; el código funciona con o sin ella.
 - Sin migración en el repositorio: `chargers`, `charging_sessions`, `pricing_rules`, `charger_reservations`.
 - Función atómica `adjust_kwh` (en `20261208_seguridad.sql`); si no existe, el código usa un respaldo no atómico.

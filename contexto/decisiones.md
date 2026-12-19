@@ -37,6 +37,16 @@ Cada decisión indica su fuente. Si el porqué no consta en el código, se dice 
 - Porqué: el flujo anterior no era seguro para el saldo.
 - Fuente: comentario de `src/app/api/payments/refund/route.ts`.
 
+## Cancelar sin cobro los inicios que no arrancan (17 dic 2026)
+- Decisión: una sesión de la app sin StartTransaction ni lecturas a los 5 minutos pasa a `failed` y no se cobra.
+- Porqué: antes quedaba activa horas, con el cargador ocupado y el usuario "cargando".
+- Fuente: comentario de `src/app/api/admin/cron/stop-expired/route.ts`.
+
+## Reanudar la carga tras un corte de luz (17 dic 2026)
+- Decisión: el CSMS reanuda la carga sola y `/api/charging/notify` avisa al usuario del resultado.
+- Porqué: por confirmar con Leandro; el código no lo explica más allá del caso de uso.
+- Fuente: `src/app/api/charging/notify/route.ts` y migración `20261217_reanudar.sql`.
+
 ## CSMS como servicio aparte
 - Decisión: el cargador se conecta a `ev-charging-csms` (Railway), que llama a `/api/charging/stop` con un secreto compartido.
 - Porqué: por confirmar con Leandro; no se ha confirmado qué hace `ocpp-server/` del repositorio.
