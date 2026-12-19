@@ -9,6 +9,8 @@ Punto de entrada para personas y agentes de IA. Lee solo lo que la tarea necesit
 | [reglas.md](reglas.md) | Siempre, antes de cambiar algo |
 | [decisiones.md](decisiones.md) | Antes de cambiar cómo funciona algo |
 | [pendientes.md](pendientes.md) | Para saber qué está roto o sin confirmar |
+| [mejoras.md](mejoras.md) | Para ver qué se quiere mejorar y en qué orden |
+| [adr/](adr/README.md) | Antes de decidir algo de arquitectura, y para ver por qué se decidió |
 | [../specs/](../specs/) | Para pedir o implementar un cambio (Spec Kit) |
 
 ## Flujo de trabajo

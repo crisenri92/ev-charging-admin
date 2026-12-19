@@ -1,5 +1,7 @@
 # Decisiones y su porqué
 
+Registro de decisiones tomadas hasta el 18 de diciembre de 2026. Las nuevas se escriben como ADR en `adr/`.
+
 Cada decisión indica su fuente. Si el porqué no consta en el código, se dice "por confirmar con Leandro".
 
 ## Saldo en kWh prepagado (7 dic 2026)
