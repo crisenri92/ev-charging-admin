@@ -80,6 +80,44 @@ async function sendRemoteStop(
   }
 }
 
+/**
+ * Inicio remoto que nunca arrancó: el cargador aceptó el RemoteStart pero no llegó StartTransaction
+ * (no se conectó el cable a tiempo, el cargador lo canceló, se perdió el mensaje). Antes la sesión
+ * quedaba 'active' hasta expires_at (horas): el cargador aparecía ocupado y el usuario "cargando".
+ * Pasados PENDING_START_TIMEOUT_MIN minutos sin StartTransaction ni lectura, se marca 'failed' sin cobro.
+ * Mientras tanto el CSMS reintenta el inicio al conectarse el vehículo (handlers/pending-start.js, misma ventana).
+ */
+const PENDING_START_TIMEOUT_MIN = Number(process.env.PENDING_START_TIMEOUT_MIN || 5)
+
+async function cancelStalePendingStarts(supabase: ReturnType<typeof supabaseAdmin>) {
+  const cutoff = new Date(Date.now() - PENDING_START_TIMEOUT_MIN * 60 * 1000).toISOString()
+  const { data, error } = await supabase
+    .from('charging_sessions')
+    .update({
+      status: 'failed',
+      ended_at: new Date().toISOString(),
+      energy_kwh: 0,
+      cost: 0,
+      stop_reason: `NoStartTransaction (no se conectó el vehículo en ${PENDING_START_TIMEOUT_MIN} min; sin cobro)`,
+    })
+    .eq('status', 'active')
+    .is('ended_at', null)
+    .is('charging_started_at', null)
+    .is('meter_start', null)
+    .is('meter_last', null)
+    .lte('started_at', cutoff)
+    .select('id, charger_id, user_id')
+  if (error) {
+    console.error('[stop-expired] Error cancelando inicios sin arrancar:', error.message)
+    return []
+  }
+  for (const s of data ?? []) {
+    console.warn(`[stop-expired] Sesión ${s.id} (${s.charger_id}) sin StartTransaction: cancelada sin cobro`)
+    await supabase.from('chargers').update({ status: 'Available' }).eq('id', s.charger_id).eq('status', 'Charging')
+  }
+  return data ?? []
+}
+
 export async function GET(req: NextRequest) {
   // Verificar autorización si CRON_SECRET está configurado
   const cronSecret = process.env.CRON_SECRET
@@ -93,6 +131,8 @@ export async function GET(req: NextRequest) {
 
   const supabase = supabaseAdmin()
   const now = new Date().toISOString()
+
+  const cancelled = await cancelStalePendingStarts(supabase)
 
   // Buscar sesiones activas que ya expiraron
   const { data: expiredSessions, error } = await supabase
@@ -109,7 +149,7 @@ export async function GET(req: NextRequest) {
   }
 
   if (!expiredSessions || expiredSessions.length === 0) {
-    return NextResponse.json({ stopped: 0, message: 'No hay sesiones expiradas' })
+    return NextResponse.json({ stopped: 0, cancelled: cancelled.length, message: 'No hay sesiones expiradas' })
   }
 
   console.log(`[stop-expired] Encontradas ${expiredSessions.length} sesiones expiradas`)
@@ -139,6 +179,7 @@ export async function GET(req: NextRequest) {
 
   return NextResponse.json({
     stopped: results.filter(r => r.status === 'stopped').length,
+    cancelled: cancelled.length,
     results,
   })
 }

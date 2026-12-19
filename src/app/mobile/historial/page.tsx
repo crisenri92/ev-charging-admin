@@ -78,14 +78,16 @@ export default function HistorialPage() {
   )
 
   // Al usuario no se le muestra dinero: solo energía (kWh). Las sesiones fallidas no suman.
-  const done = sessions.filter(r => r.status === 'completed')
+  // Una sesión cerrada sin energía (sin cable, cancelada) no es una carga: no se cobró.
+  const isNoCharge = (r: Session) => r.status === 'failed' || (r.status === 'completed' && !((r.energy_kwh || 0) > 0))
+  const done = sessions.filter(r => r.status === 'completed' && (r.energy_kwh || 0) > 0)
   const totalKwh = done.reduce((s, r) => s + (r.energy_kwh || 0), 0)
 
   return (
     <div className="min-h-screen" style={{ background: '#0f172a', paddingBottom: 'calc(6rem + env(safe-area-inset-bottom, 0px))' }}>
       <div className="px-4 pt-6 pb-4">
         <h1 className="text-xl font-bold text-white">Historial</h1>
-        <p className="text-gray-500 text-xs mt-0.5">{sessions.length} sesiones cargadas</p>
+        <p className="text-gray-500 text-xs mt-0.5">{sessions.length} {sessions.length === 1 ? 'sesión' : 'sesiones'}</p>
       </div>
 
       {sessions.length > 0 && (
@@ -112,17 +114,17 @@ export default function HistorialPage() {
           <div key={s.id} className="bg-gray-900 rounded-2xl p-4 border border-gray-800">
             <div className="flex items-start justify-between">
               <div className="flex items-center gap-3">
-                <div className={`w-9 h-9 rounded-xl flex items-center justify-center text-base shrink-0 ${s.status === 'active' ? 'bg-yellow-900/40' : 'bg-green-900/30'}`}>⚡</div>
+                <div className={`w-9 h-9 rounded-xl flex items-center justify-center text-base shrink-0 ${s.status === 'active' ? 'bg-yellow-900/40' : isNoCharge(s) ? 'bg-gray-800 grayscale opacity-60' : 'bg-green-900/30'}`}>⚡</div>
                 <div>
                   <p className="text-white text-sm font-semibold">{s.charger_name || s.charger_id}</p>
-                  <p className="text-gray-500 text-xs mt-0.5">{relDate(s.started_at)} · {s.status === 'failed' ? 'No se realizó' : duration(s)}</p>
+                  <p className="text-gray-500 text-xs mt-0.5">{relDate(s.started_at)} · {s.status === 'failed' ? 'No se realizó' : isNoCharge(s) ? 'Cancelada' : duration(s)}</p>
                 </div>
               </div>
               <div className="text-right shrink-0 ml-2">
                 {s.status === 'active' || s.status === 'pending_ocpp'
                   ? <span className="text-xs font-semibold text-yellow-400 bg-yellow-900/30 px-2 py-0.5 rounded-full">En curso</span>
-                  : s.status === 'failed'
-                    ? <span className="text-xs text-gray-500">Sin consumo</span>
+                  : isNoCharge(s)
+                    ? <span className="text-xs text-gray-400 bg-gray-800 px-2 py-0.5 rounded-full">Sin carga</span>
                     : <p className="text-white text-sm font-bold">{(s.energy_kwh || 0).toFixed(2)} kWh</p>
                 }
               </div>
