@@ -30,7 +30,8 @@ headers: { Authorization: `Bearer ${accessToken}` },
 })
 const { isAdmin } = await checkRes.json()
 if (isAdmin) {
-router.push('/dashboard')
+// Navegación completa para que la cookie admin_token recién creada se envíe
+window.location.assign('/dashboard')
 return
 }
 } catch {

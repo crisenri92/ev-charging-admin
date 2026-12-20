@@ -1,10 +1,8 @@
 'use client'
 import { useState } from 'react'
 import Link from 'next/link'
-import { useRouter } from 'next/navigation'
 
 export default function LoginPage() {
-const router = useRouter()
 const [email, setEmail] = useState('')
 const [password, setPassword] = useState('')
 const [error, setError] = useState('')
@@ -20,12 +18,14 @@ headers: { 'Content-Type': 'application/json' },
 body: JSON.stringify({ email, password }),
 })
 if (res.ok) {
-router.push('/dashboard')
-router.refresh()
-} else {
-const d = await res.json()
-setError(d.error || 'Credenciales incorrectas')
+// Navegación completa (no router.push): el router de Next puede reutilizar
+// la redirección /dashboard -> /login que guardó antes de tener la cookie
+// admin_token, y el usuario se queda en el login aunque la clave sea correcta.
+window.location.assign('/dashboard')
+return
 }
+const d = await res.json().catch(() => ({}))
+setError(d.error || (res.status >= 500 ? 'Error del servidor. Intenta de nuevo.' : 'Credenciales incorrectas'))
 setLoading(false)
 }
 
