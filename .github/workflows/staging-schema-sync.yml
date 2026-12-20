@@ -1,0 +1,82 @@
+name: Staging - copiar esquema de producción
+
+# Copia la ESTRUCTURA de la base de producción (tablas, funciones, triggers, RLS, permisos,
+# buckets de storage y tareas pg_cron) a la base de staging. NO copia datos de clientes.
+# Solo se ejecuta a mano (Actions -> este workflow -> Run workflow).
+#
+# Secretos (GitHub -> Settings -> Secrets and variables -> Actions):
+#   PROD_DB_URL     cadena "Session pooler" de producción (gxuqwjeenjxiljdfegqr), solo se LEE
+#   STAGING_DB_URL  cadena "Session pooler" de recargat-staging (lmfvqzqzbhienjzyszgu)
+# Se usa el pooler porque los runners de GitHub no tienen IPv6 (la conexión directa sí lo exige).
+
+on:
+  workflow_dispatch:
+    inputs:
+      confirmar:
+        description: 'Escribe BORRAR-STAGING para reemplazar el esquema public de staging'
+        required: true
+
+jobs:
+  sync:
+    runs-on: ubuntu-latest
+    env:
+      PROD_REF: gxuqwjeenjxiljdfegqr
+      STAGING_REF: lmfvqzqzbhienjzyszgu
+      PROD_DB_URL: ${{ secrets.PROD_DB_URL }}
+      STAGING_DB_URL: ${{ secrets.STAGING_DB_URL }}
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Verificar que origen y destino son los correctos
+        run: |
+          set -euo pipefail
+          [ "${{ inputs.confirmar }}" = "BORRAR-STAGING" ] || { echo "::error::Falta la confirmación BORRAR-STAGING"; exit 1; }
+          [ -n "$PROD_DB_URL" ] && [ -n "$STAGING_DB_URL" ] || { echo "::error::Faltan los secretos PROD_DB_URL / STAGING_DB_URL"; exit 1; }
+          case "$PROD_DB_URL" in *"$PROD_REF"*) ;; *) echo "::error::PROD_DB_URL no es el proyecto de producción"; exit 1;; esac
+          case "$STAGING_DB_URL" in *"$STAGING_REF"*) ;; *) echo "::error::STAGING_DB_URL no es recargat-staging"; exit 1;; esac
+          case "$STAGING_DB_URL" in *"$PROD_REF"*) echo "::error::STAGING_DB_URL apunta a producción"; exit 1;; esac
+
+      - name: Instalar cliente de Postgres 17
+        run: |
+          sudo install -d /usr/share/postgresql-common/pgdg
+          sudo curl -fsSo /usr/share/postgresql-common/pgdg/apt.postgresql.org.asc https://www.postgresql.org/media/keys/ACCC4CF8.asc
+          echo "deb [signed-by=/usr/share/postgresql-common/pgdg/apt.postgresql.org.asc] https://apt.postgresql.org/pub/repos/apt $(lsb_release -cs)-pgdg main" | sudo tee /etc/apt/sources.list.d/pgdg.list >/dev/null
+          sudo apt-get update -qq && sudo apt-get install -y -qq postgresql-client-17 >/dev/null
+          echo "/usr/lib/postgresql/17/bin" >> "$GITHUB_PATH"
+
+      - name: Exportar estructura de producción (solo lectura)
+        run: |
+          set -euo pipefail
+          pg_dump "$PROD_DB_URL" --schema-only --schema=public --no-owner --no-comments > public.sql
+          psql "$PROD_DB_URL" -X -q -At -v ON_ERROR_STOP=1 -f scripts/staging/pre.sql > pre.sql
+          psql "$PROD_DB_URL" -X -q -At -v ON_ERROR_STOP=1 -f scripts/staging/post.sql > post.sql
+          echo "public.sql: $(grep -c '^CREATE TABLE' public.sql) tablas, $(grep -c '^CREATE POLICY' public.sql) políticas RLS, $(grep -c 'CREATE FUNCTION' public.sql) funciones"
+          echo "pre.sql (extensiones): $(wc -l < pre.sql) · post.sql (auth/storage/cron): $(wc -l < post.sql)"
+          grep '^-- REVISAR' post.sql || true
+
+      - name: Aplicar en staging
+        run: |
+          set -euo pipefail
+          psql "$STAGING_DB_URL" -X -q -v ON_ERROR_STOP=1 <<'SQL'
+            DROP SCHEMA IF EXISTS public CASCADE;
+            CREATE SCHEMA public;
+            GRANT USAGE ON SCHEMA public TO postgres, anon, authenticated, service_role;
+            ALTER DEFAULT PRIVILEGES IN SCHEMA public GRANT ALL ON TABLES TO postgres, anon, authenticated, service_role;
+            ALTER DEFAULT PRIVILEGES IN SCHEMA public GRANT ALL ON FUNCTIONS TO postgres, anon, authenticated, service_role;
+            ALTER DEFAULT PRIVILEGES IN SCHEMA public GRANT ALL ON SEQUENCES TO postgres, anon, authenticated, service_role;
+          SQL
+          # extensiones primero (errores no fatales: algunas ya vienen instaladas o no aplican)
+          psql "$STAGING_DB_URL" -X -q -f pre.sql 2>&1 | tee pre.log
+          # public.sql puede traer "CREATE SCHEMA public": ya existe
+          sed -i '/^CREATE SCHEMA public;/d' public.sql
+          psql "$STAGING_DB_URL" -X -q -v ON_ERROR_STOP=1 -f public.sql
+          # triggers en auth.users, storage y pg_cron (errores no fatales, quedan en el log)
+          psql "$STAGING_DB_URL" -X -q -f post.sql 2>&1 | tee post.log
+          psql "$STAGING_DB_URL" -X -q -c "NOTIFY pgrst, 'reload schema';"
+          echo "Tablas en staging:"; psql "$STAGING_DB_URL" -X -At -c "select count(*) from information_schema.tables where table_schema='public'"
+
+      - name: Avisar si alguna función de staging apunta a producción
+        run: |
+          set -euo pipefail
+          HITS=$(psql "$STAGING_DB_URL" -X -At -c "select string_agg(proname, ', ') from pg_proc where pronamespace = 'public'::regnamespace and prosrc ~* '(recargat\.app|-production\.up\.railway\.app|gxuqwjeenjxiljdfegqr)'")
+          if [ -n "$HITS" ]; then echo "::warning::Funciones que mencionan producción (revisar en staging): $HITS"; else echo "Ninguna función menciona producción"; fi
