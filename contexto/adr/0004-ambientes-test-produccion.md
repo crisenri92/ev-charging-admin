@@ -69,3 +69,34 @@ Por decidir. Inclinación para revisar: **B**, hecha en pasos pequeños y sin to
 - Railway ya no es un obstáculo de costo: `staging` existe. Lo que falta son las variables, las direcciones escritas en el código y la base de datos de test.
 - Costo y límites por confirmar antes de decidir.
 - Nada de esto se implementa hasta que Leandro cambie el estado a Aceptada.
+
+## Anexo: qué falta para armar staging (leído del código de la web, 20 de diciembre de 2026)
+Revisión de solo lectura del repo `ev-charging-admin`. No se cambió nada.
+
+**1. Direcciones de producción escritas en el código (lo más serio)**
+- `sync-chargers` usa la URL del CSMS de producción si falta `OCPP_SERVER_URL`. Un `staging` de la web con esa variable sin cargar le hablaría al CSMS real.
+- Otros 8 archivos caen a `recargat.app` o a la URL de Railway de producción cuando falta `NEXT_PUBLIC_APP_URL`: registro, pagos, avisos, parada y reinicio de contraseña, entre otros.
+- `ChargerQRModal.tsx` tiene la URL de producción fija, sin variable.
+- Arreglo propuesto: que esas direcciones salgan solo de variables y que falle con un error claro si faltan, sin respaldo a producción.
+
+**2. Base de datos**
+- Las migraciones no incluyen las tablas `chargers` ni `charging_sessions` (M-06), así que no se puede crear una base nueva solo con ellas.
+- Hace falta volcar el esquema (solo estructura, sin datos) desde producción y guardarlo como migración base.
+
+**3. Tareas programadas**
+- `stop-expired.yml` y `supabase-backup.yml` apuntan a producción. En `staging` no habría corte por vencimiento salvo que se cree una versión propia o se llame a mano cuando se necesite probarlo.
+- `scripts/monitor.js` puede redesplegar un servicio de Railway usando sus identificadores; en `staging` no activarlo, o usar los identificadores de `staging`.
+
+**4. Variables**
+- La web usa unas 40 variables. Railway no copia las selladas al duplicar el ambiente, así que `staging` necesita valores propios.
+- Nuevos para `staging`: `ADMIN_SECRET`, `OCPP_API_SECRET`, `CRON_SECRET`, llaves VAPID, y las de un Supabase aparte.
+- Apagadas o en modo prueba: pagos (`DEUNA_ENABLED`, Stripe) y correo (`RESEND_API_KEY`).
+- Por decidir: si se comparte la llave de Anthropic para leer comprobantes (tiene costo por uso).
+
+**Orden sugerido para un `staging` mínimo (propuesta, sin hacer)**
+1. Quitar los respaldos a producción del código, en un PR chico.
+2. Volcar el esquema de producción como migración base (cierra M-06).
+3. Crear el proyecto de Supabase de pruebas y cargar el esquema.
+4. Desplegar la web en `staging` con variables propias.
+5. Desplegar el CSMS en `staging`, con el simulador como cargador de mentira.
+6. Crear la rama `staging` y apuntar Railway a ella.

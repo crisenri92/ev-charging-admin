@@ -18,6 +18,7 @@ Estados: `idea` · `spec` (hay spec) · `en curso` · `hecha`. Prioridad: Alta, 
 | M-10 | Reactivar pagos con Deuna cuando haya cuenta de producción y firma de webhook | Baja | idea | `src/lib/deuna-availability.ts` |
 | M-12 | Saber qué pasa y qué hacer cuando el cargador pierde la conexión (probar, 4G o controlador local) | Alta | idea | `adr/0003-conexion-cargador.md` |
 | M-11 | Agente Hermes por Telegram para que el socio pida cambios sin jerga | Baja | idea | |
+| M-14 | Que ningún cambio llegue a producción sin pasar por rama, PR y prueba (hoy el socio sube directo a `main`) | Alta | idea | `adr/0005-flujo-de-cambios.md` |
 | M-13 | Ambiente de test separado de producción (rama, base de datos, servidor de cargadores y simulador) | Media | idea | `adr/0004-ambientes-test-produccion.md` |
 
 ## Cómo agregar una mejora
