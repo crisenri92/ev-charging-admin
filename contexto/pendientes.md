@@ -16,6 +16,6 @@ Actualizado el 18 de diciembre de 2026 (`main` en `7f1c5d5`). Nada se probó en 
 - [ ] ¿Ya se ejecutaron la conversión de saldos a kWh y las migraciones `20261208_seguridad.sql` y `20261210_meter_live.sql` en Supabase?
 - [ ] ¿Por qué se revirtió el multiconector (las sesiones se cerraban al iniciar) y qué versión del CSMS quedó desplegada?
 - [ ] ¿Ya se aplicaron `20261217_reanudar.sql` y `20261217_chargers_is_test.sql` en Supabase?
-- [ ] ¿Está definida `RESEND_API_KEY`? Sin ella, los avisos de corte de luz salen solo como notificación web.
 - [ ] ¿La web se actualiza sola al desconectar el cable? Es el tema de `specs/002-desconexion-cargador` (borrador).
 - [ ] ¿Quién más toca el código (el socio, con Claude) y desde qué rama trabaja?
+- [ ] El correo de aviso no se envía: el 17 de diciembre la variable `RESEND_API_KEY` no estaba cargada en Railway. Solo llega la notificación web. Configurarla o decidir que no se use correo.

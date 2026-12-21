@@ -19,6 +19,16 @@ Lo que dice el certificado de OCA del EVC04 (software v7.0.46; por confirmar la 
 
 Que un cargador de otra marca guarde los mensajes sin conexión no garantiza que este lo haga: hay que probarlo.
 
+## Datos reales del cargador (registros del 17 de diciembre de 2026)
+- Firmware **v3.187.3**. La numeración no coincide con la del certificado (v7.0.46), así que el certificado puede no aplicar tal cual a esta unidad.
+- Configuración leída: `LocalAuthorizeOffline` en TRUE, `LocalPreAuthorize` en FALSE, `StopTransactionOnEVSideDisconnect` en TRUE. Los mensajes de las transacciones se reintentan 3 veces cada 20 segundos. `MessageTimeout` no existe en este cargador.
+- En una carga de 13,978 kWh el cargador se desconectó del internet 4 veces, de 30 a 40 segundos cada una, y siguió cargando. El medidor marcó 13,978 kWh y se cobraron 13,978 kWh: no se perdió nada.
+- Tras un corte de luz, al reconectarse el cargador entregó el `StopTransaction` con motivo PowerLoss que tenía guardado en cola (la reanudación está en el [diagrama 05](../diagramas/05-secuencia-corte-luz.md)).
+- **Riesgo real:** si el internet se cae por más tiempo y se agota el saldo, nadie puede cortar la carga y la energía que pase del saldo no se cobra. El servidor reintenta el corte cada minuto, pero el cargador no lo recibe sin conexión. Peor caso: unos 1,1 USD por hora de caída, una vez agotado el saldo (7,2 a 7,4 kW por 0,15 USD/kWh).
+- **Sin confirmar:** cuánto tiempo conserva el cargador sus mensajes en cola en una caída larga (con 3 reintentos cada 20 s podría descartarlos); y si este firmware acepta un perfil de carga con fin programado (Smart Charging), que serviría para limitar el daño sin hardware.
+
+Más sobre el equipo: [../cargador-vestel.md](../cargador-vestel.md).
+
 ## Requisitos (Leandro, 18 de diciembre de 2026)
 - Caídas que preocupan: Wi-Fi del conjunto, Wi-Fi sin internet, corte de luz o reinicio del cargador.
 - Una carga en curso debe seguir y cobrarse al volver la conexión.
@@ -35,8 +45,8 @@ Diagrama: [Qué pasa si se cae la red](../diagramas/04-secuencia-perdida-red.md)
 ## Opciones
 ### A. Solo software y configuración
 Probar y configurar el EVC04 para que guarde y reenvíe los mensajes de las transacciones. Investigar si, al iniciar, se le puede acotar la carga desde el propio cargador (un perfil de Smart Charging con fin programado).
-- A favor: costo casi cero y nada que instalar en cada conjunto.
-- En contra: no evita la desconexión; solo limita el daño. Sin conexión no se corta por saldo.
+- A favor: costo casi cero y nada que instalar en cada conjunto. Con los datos del 17 de diciembre, el cargador ya guarda y reenvía el StopTransaction tras un corte; falta probarlo en caídas largas.
+- En contra: no evita la desconexión; solo limita el daño. Sin conexión no se corta por saldo. La idea de un perfil con fin programado hay que probarla en este firmware.
 
 ### B. Salida a internet propia para el cargador (4G)
 LTE del propio cargador, si la variante lo trae, o un router 4G con SIM de datos.
@@ -55,6 +65,8 @@ Descartada por criterio de Leandro y Claude, sin probarla: tendría que correr u
 Hacer A primero y decidir entre B y C con lo que muestre la prueba.
 
 ## Prueba propuesta (no ejecutada)
+Ya hay evidencia de caídas cortas (17 de diciembre). Falta una caída larga, de varios minutos a una hora, con el saldo agotado.
+
 Con el cargador de prueba, sin clientes reales:
 1. Iniciar una carga desde la app.
 2. Quitar el internet al cargador sin quitarle la luz.
@@ -67,7 +79,7 @@ Con el cargador de prueba, sin clientes reales:
 Por decidir.
 
 ## Preguntas abiertas
-- ¿Qué versión de software tiene el EVC04 de prueba y qué variante de conectividad?
+- ¿Qué variante de conectividad tiene el cargador (el código del modelo está en la etiqueta)? El firmware es v3.187.3.
 - ¿Quién administra el Wi-Fi de cada conjunto y se puede dejar un cable de red?
 - ¿Cuánto dura una caída típica y cada cuánto ocurre?
 - ¿Costo mensual de datos 4G en Ecuador y cobertura en los conjuntos?

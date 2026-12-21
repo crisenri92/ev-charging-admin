@@ -143,7 +143,7 @@
     </section>
     <section class="vista" id="d04" role="tabpanel" hidden>
       <h2>Qué pasa si se cae la red durante una carga</h2>
-      <p class="que">Es el caso real que motivó el ADR 0003: se fue el internet y la carga siguió. Muestra lo que el CSMS hace hoy (leído del código) y marca en las notas lo que solo se sabe probando el cargador real.</p>
+      <p class="que">Es el caso real que motivó el ADR 0003: se fue el internet y la carga siguió. Muestra lo que el CSMS hace hoy (leído del código) y lo que se vio en las pruebas del 17 de diciembre de 2026: el cargador sigue cargando sin red y no se perdió energía en cuatro caídas cortas. El riesgo está en una caída larga con el saldo agotado.</p>
       <div class="diagrama"><pre class="mermaid" data-src="04">sequenceDiagram
   autonumber
   participant V as Cargador Vestel
@@ -157,49 +157,55 @@
   Note over V,S: Se cae el Wi-Fi del conjunto o se queda sin internet
   S-xV: El WebSocket se cierra
   Note over S: Conserva la sesión como activa y marca el cargador sin conexión
-  Note over V: Sigue cargando. Si guarda las lecturas sin red, por confirmar con el firmware
-  Note over S,V: El saldo se agota, pero el corte por saldo no puede enviarse
+  Note over V: Sigue cargando y guarda en cola los mensajes. Visto el 17 de diciembre
+  Note over S,V: El saldo se agota. El CSMS reintenta el corte cada minuto, pero no llega
   K-&gt;&gt;W: Cada 5 minutos busca sesiones vencidas
   W-&gt;&gt;D: Cierra la sesión y cobra hasta la última lectura recibida
-  Note over W,V: Por confirmar: qué pasa con la carga física y cuántos kWh se pierden
+  Note over W,V: La energía que pase del saldo mientras no haya red no se cobra
   V-&gt;&gt;S: Vuelve la red. BootNotification y estado
-  V-&gt;&gt;S: StopTransaction con la lectura final, si el cargador la guardó
+  V-&gt;&gt;S: Entrega los mensajes guardados, entre ellos el StopTransaction
+  S-&gt;&gt;V: Llega el corte pendiente, si la carga sigue
   S-&gt;&gt;W: Avisa el fin de la sesión
   W-&gt;&gt;D: Ajusta el cobro, hasta 48 horas después
 </pre></div>
-      <aside class="confirmar"><h3>Por confirmar</h3><ul><li>Si el Vestel guarda transacciones y lecturas sin red y las envía al volver (depende del firmware de la unidad).</li><li>Si la tarea <code>stop-expired</code> intenta detener el cargador o solo cierra la sesión en el cobro, y qué pasa si el cargador no responde.</li><li>Cuántos kWh se entregan sin cobrar en el peor caso. Se mide con la prueba de campo.</li></ul></aside>
-      <p class="rel"><strong>Relacionado:</strong> <a href="../adr/0003-conexion-cargador.md">ADR 0003: qué hacer cuando el cargador pierde la conexión</a> · <a href="../csms.md">El CSMS</a></p>
+      <aside class="confirmar"><h3>Por confirmar</h3><ul><li>Cuánto tiempo conserva el cargador sus mensajes en cola en una caída larga. Con 3 reintentos cada 20 segundos podría descartarlos pasado un rato; hay que probarlo.</li><li>Si la tarea <code>stop-expired</code> intenta detener el cargador o solo cierra la sesión en el cobro.</li><li>Peor caso: unos 1,1 USD por hora de caída, una vez agotado el saldo (7,2 a 7,4 kW por 0,15 USD/kWh).</li></ul></aside>
+      <p class="rel"><strong>Relacionado:</strong> <a href="../adr/0003-conexion-cargador.md">ADR 0003: qué hacer cuando el cargador pierde la conexión</a> · <a href="../cargador-vestel.md">El cargador Vestel</a> · <a href="../csms.md">El CSMS</a></p>
     </section>
     <section class="vista" id="d05" role="tabpanel" hidden>
       <h2>Qué pasa si se va la luz y vuelve</h2>
-      <p class="que">Después de un corte de luz, el CSMS intenta reanudar la carga solo y avisa al cliente. La ventana por defecto es de 15 minutos y se cambia con una variable de entorno.</p>
+      <p class="que">Después de un corte de luz, el CSMS intenta reanudar la carga solo y avisa al cliente. La regla se acordó con el negocio el 17 de diciembre de 2026. Las condiciones salen del código del CSMS; los tiempos, de los registros de las pruebas del 17 de diciembre de 2026.</p>
       <div class="diagrama"><pre class="mermaid" data-src="05">sequenceDiagram
   autonumber
+  actor C as Cliente
   participant V as Cargador Vestel
   participant S as CSMS
+  participant D as Supabase
   participant W as Web RecargaT
-  actor C as Cliente
 
-  Note over V: Se va la luz en el cargador
+  Note over V: Se va la luz. El cargador se apaga y la carga se corta
   V--xS: Se corta la conexión
-  S-&gt;&gt;S: Marca una posible interrupción por energía
-  Note over V: Vuelve la luz y el cargador se reinicia
+  S-&gt;&gt;S: Anota la hora del corte
+  Note over V: Vuelve la luz. La carga se reanuda unos 4 minutos después, según los registros
   V-&gt;&gt;S: BootNotification
-  V-&gt;&gt;S: StopTransaction con motivo de pérdida de energía o reinicio
-  S-&gt;&gt;W: Avisa el fin de la sesión y se cobra lo medido
-  S-&gt;&gt;S: Marca la sesión como interrumpida
-  alt El cable sigue puesto y está dentro de la ventana
-    S-&gt;&gt;V: RemoteStartTransaction para una sesión nueva
+  V-&gt;&gt;S: StatusNotification con el conector en Preparing
+  V-&gt;&gt;S: StopTransaction con motivo PowerLoss
+  S-&gt;&gt;W: Avisa el fin de la sesión anterior, que se cobra por lo que marcó el medidor
+  Note over S: Revisa si la luz volvió en menos de 15 minutos, si el cable nunca se desenchufó y si es el mismo usuario con saldo
+  alt Se cumplen las condiciones
+    S-&gt;&gt;D: Crea una sesión nueva enlazada a la anterior, desde la lectura final
+    S-&gt;&gt;V: RemoteStartTransaction con el mismo idTag
+    V-&gt;&gt;S: StartTransaction
     S-&gt;&gt;W: Avisa que la carga se reanudó
-    W-&gt;&gt;C: Notificación web y correo
-    Note over S,W: No se cobran dos veces los Wh que el medidor pierde en el corte
-  else No se pudo reanudar
+    W-&gt;&gt;C: Notificación web. El correo todavía no se envía
+    Note over C,W: La app consulta cada 15 segundos y vuelve a mostrar la carga activa con el botón Detener
+  else No se cumplen
     S-&gt;&gt;W: Avisa que no se reanudó
-    W-&gt;&gt;C: Notificación web y correo
+    W-&gt;&gt;C: Notificación web, y la app muestra Carga interrumpida
+    Note over C: El cliente puede reiniciar la carga desde la app
   end
 </pre></div>
-      <aside class="confirmar"><h3>Por confirmar</h3><ul><li>El orden real de los mensajes (BootNotification y StopTransaction) en el Vestel; el diagrama muestra el orden más común.</li><li>Que el correo de aviso funciona en producción (falta confirmar la variable del servicio de correo).</li></ul></aside>
-      <p class="rel"><strong>Relacionado:</strong> <a href="../csms.md">El CSMS</a> · <a href="../pendientes.md">Pendientes</a></p>
+      <aside class="confirmar"><h3>Por confirmar</h3><ul><li>El orden exacto de BootNotification frente a StopTransaction. Se sabe que el cargador entrega el StopTransaction PowerLoss que tenía guardado en cola y que el conector queda en Preparing. El resultado no cambia con el orden.</li><li>Que los 15 segundos de la app son el máximo esperado, no un tiempo medido: es cada cuánto consulta si hay una carga activa.</li><li>Que el correo funcione: el 17 de diciembre la clave del servicio de correo no estaba cargada en Railway, así que solo llega la notificación web.</li></ul></aside>
+      <p class="rel"><strong>Relacionado:</strong> Prueba 1: corte de 19:24:45 a 19:26:28 UTC; la carga se reanudó a las 19:30:27. · Prueba 2: la luz volvió cerca de las 19:45; la carga se reanudó a las 19:49:18. · Las dos reanudaron bien. · El estado de la reanudación vive en la memoria del CSMS. Si el CSMS se reinicia durante el corte (por ejemplo, por un despliegue), esa reanudación se pierde. La sesión anterior igual se cobra bien. · Si el conector pasa a Available después del corte, no se reanuda, porque podría ser otro auto. · <a href="../csms.md">El CSMS</a> · <a href="../pendientes.md">Pendientes</a></p>
     </section>
   <footer>Generada el 2026-12-21 desde los archivos de <code>contexto/diagramas/</code> con <code>node contexto/diagramas/generar.mjs</code>. Si algo no coincide con la realidad, se corrige en el <code>.md</code> y se vuelve a generar. Para dibujarlos esta página necesita internet.</footer>
 </div>
