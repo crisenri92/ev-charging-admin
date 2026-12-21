@@ -69,6 +69,9 @@ jobs:
           psql "$STAGING_DB_URL" -X -q -f pre.sql 2>&1 | tee pre.log
           # public.sql puede traer "CREATE SCHEMA public": ya existe
           sed -i '/^CREATE SCHEMA public;/d' public.sql
+          # ALTER DEFAULT PRIVILEGES de roles internos (supabase_admin) no se pueden aplicar como postgres;
+          # staging ya trae los privilegios por defecto de Supabase.
+          sed -i -E '/^ALTER DEFAULT PRIVILEGES FOR ROLE "?supabase_[a-z_]+"? /d' public.sql
           psql "$STAGING_DB_URL" -X -q -v ON_ERROR_STOP=1 -f public.sql
           # triggers en auth.users, storage y pg_cron (errores no fatales, quedan en el log)
           psql "$STAGING_DB_URL" -X -q -f post.sql 2>&1 | tee post.log
