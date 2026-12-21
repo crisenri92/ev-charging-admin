@@ -14,9 +14,11 @@ Estados: `idea` · `spec` (hay spec) · `en curso` · `hecha`. Prioridad: Alta, 
 | M-06 | Guardar el esquema completo de la base: hoy `chargers`, `charging_sessions` y `pricing_rules` no tienen migración en el repo | Media | idea | |
 | M-07 | Decidir si cada cargador tiene precio propio o hay una tarifa única | Media | idea | `specs/001-panel-cargadores` (FR-004) |
 | M-08 | Volver a intentar varios conectores por cargador, entendiendo antes por qué las sesiones se cerraban al iniciar | Media | idea | PR #21 revertido en #22 |
-| M-09 | Encontrar y guardar el código del CSMS (`ev-charging-csms`): no está en este repo ni en otro repo público | Alta | idea | `adr/0002-servidor-ocpp.md` |
+| M-09 | Leer y documentar el CSMS (repo privado `crisenri92/ev-charging-csms`, despliegue automático desde `main`) | Alta | hecha 2026-12-20 | `csms.md` |
 | M-10 | Reactivar pagos con Deuna cuando haya cuenta de producción y firma de webhook | Baja | idea | `src/lib/deuna-availability.ts` |
+| M-12 | Saber qué pasa y qué hacer cuando el cargador pierde la conexión (probar, 4G o controlador local) | Alta | idea | `adr/0003-conexion-cargador.md` |
 | M-11 | Agente Hermes por Telegram para que el socio pida cambios sin jerga | Baja | idea | |
+| M-13 | Ambiente de test separado de producción (rama, base de datos, servidor de cargadores y simulador) | Media | idea | `adr/0004-ambientes-test-produccion.md` |
 
 ## Cómo agregar una mejora
 1. Añade una fila con el siguiente ID, un estado `idea` y una frase que diga el problema, no la solución.

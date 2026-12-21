@@ -1,0 +1,229 @@
+<!DOCTYPE html>
+<html lang="es">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Mapa de RecargaT: diagramas</title>
+<meta name="claude:search" content="Página con los diagramas de arquitectura de RecargaT, una plataforma de carga de autos eléctricos en conjuntos residenciales. Tiene pestañas con el contexto (C1), los contenedores (C2) y tres diagramas de secuencia: una carga normal, la pérdida de red y el corte de luz. Cada diagrama trae lo que falta por confirmar y los documentos relacionados.">
+<style>
+  :root { --bg:#fbfaf7; --fg:#1d1d1b; --mut:#615f58; --line:#dedbd2; --card:#fff; --acc:#0f6b4f; --warn-bg:#fff5df; --warn-line:#e3b659; }
+  @media (prefers-color-scheme: dark) { :root { --bg:#17181a; --fg:#ece9e1; --mut:#a9a69d; --line:#34363a; --card:#1f2023; --acc:#5fcf9f; --warn-bg:#2b2416; --warn-line:#8a6a22; } }
+  * { box-sizing: border-box; }
+  body { margin:0; background:var(--bg); color:var(--fg); font:16px/1.55 system-ui,-apple-system,"Segoe UI",sans-serif; }
+  .pag { max-width:1100px; margin:0 auto; padding:28px 20px 56px; }
+  h1 { font-size:1.6rem; margin:0 0 4px; }
+  .sub { color:var(--mut); margin:0 0 20px; }
+  nav { display:flex; flex-wrap:wrap; gap:14px 28px; border-bottom:1px solid var(--line); padding-bottom:12px; margin-bottom:22px; }
+  .grupo { display:flex; flex-wrap:wrap; align-items:center; gap:6px; }
+  .grupo-n { font-size:.78rem; text-transform:uppercase; letter-spacing:.06em; color:var(--mut); margin-right:4px; }
+  .tab { font:inherit; font-size:.92rem; padding:6px 12px; border:1px solid var(--line); background:var(--card); color:var(--fg); border-radius:8px; cursor:pointer; }
+  .tab[aria-selected="true"] { background:var(--acc); border-color:var(--acc); color:#fff; }
+  @media (prefers-color-scheme: dark) { .tab[aria-selected="true"] { color:#0b1a13; } }
+  h2 { font-size:1.25rem; margin:0 0 8px; }
+  .que { margin:0 0 18px; max-width:72ch; }
+  .diagrama { background:var(--card); border:1px solid var(--line); border-radius:12px; padding:16px; overflow-x:auto; }
+  .diagrama pre.mermaid { margin:0; text-align:center; font-family:inherit; }
+  .confirmar { margin-top:18px; background:var(--warn-bg); border:1px solid var(--warn-line); border-radius:10px; padding:10px 16px; }
+  .confirmar h3 { margin:0 0 4px; font-size:.95rem; }
+  .confirmar ul { margin:0; padding-left:20px; }
+  .rel { color:var(--mut); font-size:.92rem; }
+  .ref { text-decoration:underline dotted; }
+  code { background:var(--line); padding:1px 5px; border-radius:4px; font-size:.88em; }
+  a { color:var(--acc); }
+  footer { margin-top:30px; color:var(--mut); font-size:.85rem; }
+  @media (prefers-reduced-motion:reduce){*,*::before,*::after{animation:none!important;transition:none!important}}
+</style>
+</head>
+<body>
+<div class="pag">
+  <h1>Mapa de RecargaT</h1>
+  <p class="sub">Dos aplicaciones en Railway (la web y el servidor de cargadores), una base en Supabase y un cargador Vestel. Línea punteada: por confirmar.</p>
+  <nav role="tablist">
+      <div class="grupo"><span class="grupo-n">Estructura</span><button class="tab" data-id="d01" role="tab">C1 Contexto</button><button class="tab" data-id="d02" role="tab">C2 Contenedores</button></div>
+      <div class="grupo"><span class="grupo-n">Secuencias</span><button class="tab" data-id="d03" role="tab">Una carga</button><button class="tab" data-id="d04" role="tab">Pérdida de red</button><button class="tab" data-id="d05" role="tab">Corte de luz</button></div>
+  </nav>
+    <section class="vista" id="d01" role="tabpanel" hidden>
+      <h2>C1. Contexto: quién usa RecargaT y con qué se conecta</h2>
+      <p class="que">RecargaT es la plataforma que deja a los clientes de un conjunto residencial cargar su auto con saldo prepagado en kWh. Este diagrama la muestra como una sola caja: quién la usa y qué sistemas de afuera toca. Por dentro son dos aplicaciones (la web y el servidor de cargadores); eso se ve en el C2.</p>
+      <div class="diagrama"><pre class="mermaid" data-src="01">flowchart LR
+  cliente["Cliente&lt;br/&gt;conductor del conjunto"]
+  admin["Administrador&lt;br/&gt;dueños del negocio"]
+  recargat["RecargaT&lt;br/&gt;web de clientes, panel&lt;br/&gt;y servidor de cargadores"]
+  cargador["Cargador Vestel&lt;br/&gt;en el conjunto"]
+  ia["Lectura de comprobantes&lt;br/&gt;con IA"]
+  avisos["Avisos&lt;br/&gt;correo y notificaciones web"]
+  pagos["Pasarelas de pago&lt;br/&gt;Deuna en pausa, Stripe"]
+  sentry["Sentry&lt;br/&gt;registro de errores"]
+
+  cliente --&gt;|"recarga saldo, inicia y detiene cargas"| recargat
+  admin --&gt;|"aprueba transferencias, revisa sesiones"| recargat
+  recargat &lt;--&gt;|"OCPP 1.6 por WebSocket"| cargador
+  recargat --&gt;|"lee el comprobante de la transferencia"| ia
+  recargat --&gt;|"avisa de cargas y cortes"| avisos
+  recargat -.-&gt;|"cobros con tarjeta"| pagos
+  recargat --&gt;|"reporta fallas"| sentry
+  cliente -.-&gt;|"conecta el auto"| cargador
+</pre></div>
+      <aside class="confirmar"><h3>Por confirmar</h3><ul><li>Si Stripe se usa de verdad o solo está en el código; Deuna está en pausa.</li><li>Cuántos cargadores y cuántos conjuntos hay hoy; el diagrama muestra uno.</li></ul></aside>
+      <p class="rel"><strong>Relacionado:</strong> <a href="../arquitectura.md">Arquitectura</a> · <a href="../producto.md">Producto</a></p>
+    </section>
+    <section class="vista" id="d02" role="tabpanel" hidden>
+      <h2>C2. Contenedores: las piezas que corren y cómo se hablan</h2>
+      <p class="que">Son dos aplicaciones en Railway que se despliegan por separado: la web (<code>ev-charging-admin</code>) y el servidor de cargadores (<code>ev-charging-csms</code>). Comparten la base de datos en Supabase. Las tareas programadas viven en GitHub Actions. Este es el mapa que apoya las decisiones de los ADR.</p>
+      <div class="diagrama"><pre class="mermaid" data-src="02">flowchart TB
+  cliente["Cliente"]
+  admin["Administrador"]
+  cargador["Cargador Vestel"]
+
+  subgraph railway["Railway"]
+    web["Web RecargaT&lt;br/&gt;Next.js 16&lt;br/&gt;app de clientes, panel y API&lt;br/&gt;repo ev-charging-admin"]
+    csms["CSMS&lt;br/&gt;Node, Express y ws&lt;br/&gt;servidor OCPP 1.6&lt;br/&gt;repo ev-charging-csms"]
+  end
+
+  db[("Supabase&lt;br/&gt;Postgres y Auth")]
+
+  subgraph gh["GitHub Actions"]
+    cron["stop-expired&lt;br/&gt;cada 5 minutos"]
+    mon["monitor&lt;br/&gt;cada 30 minutos"]
+    bak["respaldo diario&lt;br/&gt;cifrado"]
+  end
+
+  ia["IA de comprobantes"]
+  avisos["Correo y&lt;br/&gt;notificaciones web"]
+  viejo["ocpp-server&lt;br/&gt;versión anterior,&lt;br/&gt;dentro del repo web"]
+
+  cliente --&gt;|"HTTPS"| web
+  admin --&gt;|"HTTPS"| web
+  web --&gt;|"remote-start y remote-stop, con secreto compartido"| csms
+  csms --&gt;|"fin de sesión y reanudación"| web
+  cargador &lt;--&gt;|"WebSocket OCPP 1.6"| csms
+  web --&gt; db
+  csms --&gt; db
+  cron --&gt;|"cierra sesiones vencidas"| web
+  mon --&gt;|"revisa que responda"| web
+  bak --&gt;|"copia la base"| db
+  web --&gt; ia
+  web --&gt; avisos
+  cargador -.-&gt;|"por confirmar"| viejo
+</pre></div>
+      <aside class="confirmar"><h3>Por confirmar</h3><ul><li>A qué servidor apunta físicamente el cargador: al CSMS o al <code>ocpp-server</code> viejo. Se ve en la configuración del cargador o en los registros de conexión de Railway.</li><li>Dónde deberían correr las tareas programadas (hoy GitHub Actions).</li><li>Que el <code>ocpp-server</code> ya no recibe ningún cargador, para poder retirarlo.</li></ul></aside>
+      <p class="rel"><strong>Relacionado:</strong> <a href="../adr/0001-tareas-programadas.md">ADR 0001: dónde corren las tareas programadas</a> · <a href="../adr/0002-servidor-ocpp.md">ADR 0002: qué servidor OCPP es el oficial</a> · <a href="../adr/0004-ambientes-test-produccion.md">ADR 0004: ambiente de test</a> · <a href="../csms.md">El CSMS</a></p>
+    </section>
+    <section class="vista" id="d03" role="tabpanel" hidden>
+      <h2>Una carga normal, de principio a fin</h2>
+      <p class="que">Desde que el cliente pide cargar hasta que se descuentan los kWh. Muestra quién habla con quién y cuándo se corta una carga porque se acabó el saldo.</p>
+      <div class="diagrama"><pre class="mermaid" data-src="03">sequenceDiagram
+  autonumber
+  actor C as Cliente
+  participant W as Web RecargaT
+  participant S as CSMS
+  participant V as Cargador Vestel
+  participant D as Supabase
+
+  C-&gt;&gt;W: Iniciar carga
+  W-&gt;&gt;D: Revisa el saldo y crea la sesión de cobro
+  W-&gt;&gt;S: remote-start, con el secreto compartido
+  S-&gt;&gt;V: RemoteStartTransaction
+  V--&gt;&gt;S: Aceptado
+  Note over C,V: El cliente conecta el auto. Si no empieza en 5 minutos, se cancela sin cobro
+  V-&gt;&gt;S: StartTransaction
+  S-&gt;&gt;D: Guarda la transacción y la sesión activa
+  loop cada 60 segundos
+    V-&gt;&gt;S: MeterValues con los kWh medidos
+    S-&gt;&gt;D: Guarda la última lectura y mueve el corte de respaldo
+  end
+  Note over S: Si los kWh usados alcanzan el saldo, el CSMS corta la carga
+  S-&gt;&gt;V: RemoteStopTransaction
+  V-&gt;&gt;S: StopTransaction con la lectura final
+  S-&gt;&gt;W: Avisa el fin de la sesión
+  W-&gt;&gt;D: Descuenta los kWh medidos y cierra la sesión
+</pre></div>
+      <aside class="confirmar"><h3>Por confirmar</h3><ul><li>El detalle exacto de la ruta <code>initiate</code> y de cuándo se crea la sesión de cobro.</li><li>Qué pasa si el cliente detiene la carga desde la app a mitad de camino (el diagrama muestra solo el corte por saldo).</li></ul></aside>
+      <p class="rel"><strong>Relacionado:</strong> <a href="../csms.md">El CSMS</a> · <a href="../arquitectura.md">Arquitectura: una carga de principio a fin</a></p>
+    </section>
+    <section class="vista" id="d04" role="tabpanel" hidden>
+      <h2>Qué pasa si se cae la red durante una carga</h2>
+      <p class="que">Es el caso real que motivó el ADR 0003: se fue el internet y la carga siguió. Muestra lo que el CSMS hace hoy (leído del código) y marca en las notas lo que solo se sabe probando el cargador real.</p>
+      <div class="diagrama"><pre class="mermaid" data-src="04">sequenceDiagram
+  autonumber
+  participant V as Cargador Vestel
+  participant S as CSMS
+  participant D as Supabase
+  participant K as Tarea stop-expired
+  participant W as Web RecargaT
+
+  V-&gt;&gt;S: MeterValues cada 60 segundos
+  S-&gt;&gt;D: Guarda la lectura y mueve el corte de respaldo
+  Note over V,S: Se cae el Wi-Fi del conjunto o se queda sin internet
+  S-xV: El WebSocket se cierra
+  Note over S: Conserva la sesión como activa y marca el cargador sin conexión
+  Note over V: Sigue cargando. Si guarda las lecturas sin red, por confirmar con el firmware
+  Note over S,V: El saldo se agota, pero el corte por saldo no puede enviarse
+  K-&gt;&gt;W: Cada 5 minutos busca sesiones vencidas
+  W-&gt;&gt;D: Cierra la sesión y cobra hasta la última lectura recibida
+  Note over W,V: Por confirmar: qué pasa con la carga física y cuántos kWh se pierden
+  V-&gt;&gt;S: Vuelve la red. BootNotification y estado
+  V-&gt;&gt;S: StopTransaction con la lectura final, si el cargador la guardó
+  S-&gt;&gt;W: Avisa el fin de la sesión
+  W-&gt;&gt;D: Ajusta el cobro, hasta 48 horas después
+</pre></div>
+      <aside class="confirmar"><h3>Por confirmar</h3><ul><li>Si el Vestel guarda transacciones y lecturas sin red y las envía al volver (depende del firmware de la unidad).</li><li>Si la tarea <code>stop-expired</code> intenta detener el cargador o solo cierra la sesión en el cobro, y qué pasa si el cargador no responde.</li><li>Cuántos kWh se entregan sin cobrar en el peor caso. Se mide con la prueba de campo.</li></ul></aside>
+      <p class="rel"><strong>Relacionado:</strong> <a href="../adr/0003-conexion-cargador.md">ADR 0003: qué hacer cuando el cargador pierde la conexión</a> · <a href="../csms.md">El CSMS</a></p>
+    </section>
+    <section class="vista" id="d05" role="tabpanel" hidden>
+      <h2>Qué pasa si se va la luz y vuelve</h2>
+      <p class="que">Después de un corte de luz, el CSMS intenta reanudar la carga solo y avisa al cliente. La ventana por defecto es de 15 minutos y se cambia con una variable de entorno.</p>
+      <div class="diagrama"><pre class="mermaid" data-src="05">sequenceDiagram
+  autonumber
+  participant V as Cargador Vestel
+  participant S as CSMS
+  participant W as Web RecargaT
+  actor C as Cliente
+
+  Note over V: Se va la luz en el cargador
+  V--xS: Se corta la conexión
+  S-&gt;&gt;S: Marca una posible interrupción por energía
+  Note over V: Vuelve la luz y el cargador se reinicia
+  V-&gt;&gt;S: BootNotification
+  V-&gt;&gt;S: StopTransaction con motivo de pérdida de energía o reinicio
+  S-&gt;&gt;W: Avisa el fin de la sesión y se cobra lo medido
+  S-&gt;&gt;S: Marca la sesión como interrumpida
+  alt El cable sigue puesto y está dentro de la ventana
+    S-&gt;&gt;V: RemoteStartTransaction para una sesión nueva
+    S-&gt;&gt;W: Avisa que la carga se reanudó
+    W-&gt;&gt;C: Notificación web y correo
+    Note over S,W: No se cobran dos veces los Wh que el medidor pierde en el corte
+  else No se pudo reanudar
+    S-&gt;&gt;W: Avisa que no se reanudó
+    W-&gt;&gt;C: Notificación web y correo
+  end
+</pre></div>
+      <aside class="confirmar"><h3>Por confirmar</h3><ul><li>El orden real de los mensajes (BootNotification y StopTransaction) en el Vestel; el diagrama muestra el orden más común.</li><li>Que el correo de aviso funciona en producción (falta confirmar la variable del servicio de correo).</li></ul></aside>
+      <p class="rel"><strong>Relacionado:</strong> <a href="../csms.md">El CSMS</a> · <a href="../pendientes.md">Pendientes</a></p>
+    </section>
+  <footer>Generada el 2026-12-21 desde los archivos de <code>contexto/diagramas/</code> con <code>node contexto/diagramas/generar.mjs</code>. Si algo no coincide con la realidad, se corrige en el <code>.md</code> y se vuelve a generar. Para dibujarlos esta página necesita internet.</footer>
+</div>
+<script type="module">
+  import mermaid from 'https://cdn.jsdelivr.net/npm/mermaid@11/dist/mermaid.esm.min.mjs';
+  const oscuro = matchMedia('(prefers-color-scheme: dark)').matches;
+  mermaid.initialize({ startOnLoad: false, theme: oscuro ? 'dark' : 'default', securityLevel: 'strict', sequence: { useMaxWidth: true, wrap: true }, flowchart: { useMaxWidth: true, htmlLabels: true } });
+  const hechas = new Set();
+  const tabs = [...document.querySelectorAll('.tab')];
+  const vistas = [...document.querySelectorAll('.vista')];
+  async function mostrar(id) {
+    if (!vistas.some((v) => v.id === id)) id = vistas[0].id;
+    vistas.forEach((v) => { v.hidden = v.id !== id; });
+    tabs.forEach((t) => t.setAttribute('aria-selected', String(t.dataset.id === id)));
+    if (!hechas.has(id)) {
+      hechas.add(id);
+      const nodo = document.querySelector('#' + id + ' .mermaid');
+      try { await mermaid.run({ nodes: [nodo] }); }
+      catch (e) { nodo.insertAdjacentHTML('beforebegin', '<p>No se pudo dibujar este diagrama: ' + String(e.message || e).replace(/</g, '&lt;') + '</p>'); }
+    }
+  }
+  tabs.forEach((t) => t.addEventListener('click', () => { location.hash = t.dataset.id; }));
+  addEventListener('hashchange', () => mostrar(location.hash.slice(1)));
+  mostrar(location.hash.slice(1));
+</script>
+</body>
+</html>

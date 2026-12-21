@@ -17,12 +17,20 @@ Comprobado el 18 de diciembre de 2026 leyendo el repo y el historial de Git:
 - `ocpp-server/` ignora los MeterValues, así que no puede cortar por kWh medidos ni guardar `meter_last`.
 - La cuenta dueña de este repo no tiene otro repositorio público.
 
-Conclusión probable: el servidor que está en uso no sale de este repo. Por confirmar de dónde se despliega (otro repositorio privado o una subida directa a Railway); eso se ve en Railway, en el servicio `ev-charging-csms`, sección de origen del código.
+Confirmado el 20 de diciembre de 2026 en Railway (por el socio, ambiente de producción): el servicio `ev-charging-csms` se despliega desde el repositorio **`crisenri92/ev-charging-csms`**, rama `main`, con despliegue automático en cada push. No es una subida directa. Ese repositorio es privado. Se leyó el 20 de diciembre de 2026 (resumen en [../csms.md](../csms.md)) y confirma lo anterior:
+- Tiene las rutas `/api/admin/chargers/{id}/remote-start`, `remote-stop` y las demás que pide la app.
+- Tiene los archivos `handlers/stop-transaction.js`, `pending-start.js` y `power-resume.js` que citan los comentarios de la app.
+- Procesa MeterValues: guarda `meter_last` y envía RemoteStop cuando se acaba el saldo en kWh.
+- Tiene unas 860 líneas en `server.js`, frente a las 364 de `ocpp-server/index.js`, y sus últimos cambios son del 17 de diciembre.
+
+Conclusión: el servidor en uso es `ev-charging-csms`; `ocpp-server/` es una versión anterior. Falta comprobar a cuál servidor apunta físicamente el cargador (se ve en la configuración del cargador o en los registros de conexión de Railway).
+
+Diagrama: [C2 Contenedores](../diagramas/02-c2-contenedores.md).
 
 ## Opciones
 ### A. `ev-charging-csms` es el oficial; se borra `ocpp-server/`
 - A favor: una sola forma de cobrar; el repo deja de tener código que confunde.
-- En contra: hay que confirmar antes que nada depende del otro. El historial de Git conserva el código borrado.
+- En contra: hay que confirmar antes que el cargador no apunta a `ocpp-server/` y que nada depende de él. El historial de Git conserva el código borrado.
 
 ### B. `ev-charging-csms` es el oficial; `ocpp-server/` queda archivado
 - A favor: no se pierde a la vista.
@@ -30,10 +38,10 @@ Conclusión probable: el servidor que está en uso no sale de este repo. Por con
 
 ### C. Traer `ev-charging-csms` a este repo
 - A favor: un solo lugar para cambiar el corte, el cobro y el cierre; los agentes verían todo el sistema.
-- En contra: primero hay que encontrar el código que está desplegado; si solo vive en Railway, hay que recuperarlo. Es otro despliegue que mover.
+- En contra: hay que mover o enlazar un repositorio que hoy despliega solo y es privado; cambia el flujo de despliegue de Railway.
 
 ## Decisión
-Por decidir. Primero hay que confirmar en Railway qué servicios existen y cuál recibe el cargador.
+Por decidir. Inclinación: **A** (el CSMS es el oficial y `ocpp-server/` se retira), cuando se compruebe que el cargador conectado apunta al CSMS. Mientras tanto no se borra `ocpp-server/`. Aparte queda abierto C (traer el CSMS a este repo), que se evaluará junto con el ambiente de test (ADR 0004).
 
 ## Consecuencias
 Al decidir, actualizar `arquitectura.md` y `pendientes.md`, y avisar en la spec de cualquier cambio de cobro que corresponda.

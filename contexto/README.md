@@ -6,6 +6,8 @@ Punto de entrada para personas y agentes de IA. Lee solo lo que la tarea necesit
 |---|---|
 | [producto.md](producto.md) | Para entender qué se construye y para quién |
 | [arquitectura.md](arquitectura.md) | Antes de tocar código |
+| [diagramas/](diagramas/README.md) | Para ver cómo se conectan las piezas (C1, C2 y secuencias) |
+| [csms.md](csms.md) | Para entender el servidor de cargadores (repo aparte) |
 | [reglas.md](reglas.md) | Siempre, antes de cambiar algo |
 | [decisiones.md](decisiones.md) | Antes de cambiar cómo funciona algo |
 | [pendientes.md](pendientes.md) | Para saber qué está roto o sin confirmar |

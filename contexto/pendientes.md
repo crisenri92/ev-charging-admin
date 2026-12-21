@@ -11,7 +11,7 @@ Actualizado el 18 de diciembre de 2026 (`main` en `7f1c5d5`). Nada se probó en 
 | Baja | Compilación sin red de seguridad | `next.config.ts` activa `ignoreBuildErrors` y `ignoreDuringBuilds`, y `package.json` no tiene script de pruebas. |
 
 ## Preguntas abiertas
-- [ ] ¿Qué servidor recibe hoy al cargador: `ev-charging-csms` (modelo de kWh) o `ocpp-server/` (cobro por minuto en USD)?
+- [ ] El CSMS en uso es `ev-charging-csms` (confirmado en Railway y leyendo su código). Falta comprobar a cuál servidor apunta físicamente el cargador, antes de retirar `ocpp-server/`.
 - [ ] ¿Hay usuarios reales cargando en producción o solo pruebas? Fija la urgencia de los pendientes.
 - [ ] ¿Ya se ejecutaron la conversión de saldos a kWh y las migraciones `20261208_seguridad.sql` y `20261210_meter_live.sql` en Supabase?
 - [ ] ¿Por qué se revirtió el multiconector (las sesiones se cerraban al iniciar) y qué versión del CSMS quedó desplegada?

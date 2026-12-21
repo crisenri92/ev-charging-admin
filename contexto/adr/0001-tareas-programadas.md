@@ -11,6 +11,8 @@ El cierre de cargas vencidas afecta el cobro: si tarda, una carga se pasa del sa
 
 Mientras el repositorio sea público, Actions no consume minutos. Si pasa a privado, el plan gratuito incluye 2.000 minutos al mes y cada ejecución se redondea a un minuto como mínimo; el cierre cada 5 minutos solo ya los supera.
 
+Diagrama: [C2 Contenedores](../diagramas/02-c2-contenedores.md).
+
 ## Opciones
 ### A. Dejar todo en GitHub Actions
 - A favor: ya funciona y no hay nada que mover.

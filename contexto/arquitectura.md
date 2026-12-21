@@ -2,6 +2,8 @@
 
 Mapa base del 10 de diciembre de 2026 (commit `3a2b6ae`). Actualizado el 18 de diciembre con los cambios de `main` hasta `7f1c5d5` (PR #30); se releyeron los archivos que cambiaron. Solo lectura: nada se ejecutó. 
 
+Diagramas (C1, C2 y secuencias): [diagramas/](diagramas/README.md).
+
 ## Resumen
 App Next.js 16 sobre Supabase que administra cargadores OCPP 1.6 y cobra cada carga con saldo prepagado en kWh. Desplegada en Railway (recargat.app).
 
@@ -13,8 +15,8 @@ App Next.js 16 sobre Supabase que administra cargadores OCPP 1.6 y cobra cada ca
 | Rutas API | Carga (`initiate`, `start`, `stop`, `user-stop`), billetera, pagos, vouchers, transferencias con OCR de comprobantes, push y administración. El middleware no cubre `/api`. | `src/app/api/`, `src/lib/admin-auth.ts` |
 | Cobro | `closeAndBillSession` descuenta los kWh medidos y cierra la sesión solo si sigue `active`. Lo usan `/api/charging/stop`, `remote-stop.ts` y el cron `stop-expired`. | `src/lib/charging/`, `src/lib/billing.ts` |
 | Pagos | Patrón Strategy: Deuna, Stripe y wallet detrás de un `PaymentGateway`. Cada pago en USD se convierte a kWh con la tarifa vigente. Deuna está en pausa: solo se habilita con `DEUNA_ENABLED`, `DEUNA_WEBHOOK_SECRET` y `NEXT_PUBLIC_DEUNA_ENABLED`. Las devoluciones por usuario están deshabilitadas. | `src/lib/payments/`, `src/lib/use-cases/` |
-| CSMS `ev-charging-csms` | Servicio aparte en Railway, fuera del repositorio. Recibe el WebSocket del cargador; Next.js le manda remote-start y remote-stop por HTTP (`OCPP_SERVER_URL`) y él llama a `/api/charging/stop` con un secreto compartido. | `src/lib/charging/remote-stop.ts`, `src/app/api/charging/start/route.ts` |
-| `ocpp-server/` | Otro servidor OCPP (Node, Express, ws) con commits hasta el 3 de diciembre y cobro propio. Por confirmar si está desplegado. | `ocpp-server/index.js` |
+| CSMS `ev-charging-csms` | Servicio aparte en Railway, repo privado `crisenri92/ev-charging-csms` (despliegue automático desde `main`). Recibe el WebSocket del cargador y recibe órdenes de la app. Ver [csms.md](csms.md) |
+| `ocpp-server/` | Versión anterior del servidor OCPP, con cobro por minuto. El servidor en uso es el CSMS; por confirmar que ningún cargador apunta a este (ADR 0002) |
 | Base de datos | Supabase con Auth, roles en `profiles`, migraciones SQL y saldo en `user_balances.kwh_balance`. | `supabase/` |
 | Avisos | `POST /api/charging/notify` (solo el CSMS, con su secreto) avisa por notificación web y por correo si una carga se reanudó o no tras un corte de luz. El correo solo sale si existe `RESEND_API_KEY`. | `src/app/api/charging/notify/route.ts`, `src/lib/push.ts`, `src/lib/email.ts` |
 | Operación | Sentry (recargat-app), monitoreo cada 30 minutos, respaldo diario cifrado (requiere el secreto `BACKUP_PASSPHRASE`) y workflow que llama a `stop-expired` cada 5 minutos. | `.github/workflows/` |

@@ -20,3 +20,5 @@ Las decisiones anteriores al 18 de diciembre de 2026 están en `../decisiones.md
 |---|---|---|
 | 0001 | [Dónde corren las tareas programadas](0001-tareas-programadas.md) | Propuesta |
 | 0002 | [Qué servidor OCPP es el oficial](0002-servidor-ocpp.md) | Propuesta |
+| 0003 | [Qué hacer cuando el cargador pierde la conexión](0003-conexion-cargador.md) | Propuesta |
+| 0004 | [Ambiente de pruebas separado de producción](0004-ambientes-test-produccion.md) | Propuesta |
