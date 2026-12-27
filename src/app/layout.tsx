@@ -4,6 +4,7 @@ import { Outfit } from 'next/font/google'
 import './globals.css'
 import ConditionalSidebar from '@/components/ConditionalSidebar'
 import { ToastContainer } from '@/components/Toast'
+import EnvBanner from '@/components/EnvBanner'
 
 const outfit = Outfit({ subsets: ['latin'], weight: ['400', '500', '600', '700', '900'] })
 
@@ -47,6 +48,7 @@ if ('serviceWorker' in navigator) {
         />
       </head>
       <body className={`${outfit.className} bg-gray-950 text-white`}>
+        <EnvBanner />
         <div className="flex min-h-screen">
           <ConditionalSidebar />
           <main className="flex-1 pt-16 p-4 md:p-8 overflow-auto min-w-0">

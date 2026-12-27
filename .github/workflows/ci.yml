@@ -1,0 +1,53 @@
+name: CI
+
+# Compila el panel en cada PR hacia main o staging. next.config.ts ignora errores de TypeScript,
+# pero un import roto, un módulo que falla al cargar o un error de prerender sí rompen el build.
+
+on:
+  push:
+    branches: [ main, staging ]
+  pull_request:
+    branches: [ main, staging ]
+
+jobs:
+  build:
+    name: next build
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '20'
+          cache: 'npm'
+
+      - run: npm ci
+
+      - name: Env guard blocks staging pointed at production
+        run: |
+          node -e "
+            import('./env-guard.mjs').then((g) => {
+              const bad = g.checkEnvironment({ RAILWAY_ENVIRONMENT_NAME: 'staging', NEXT_PUBLIC_SUPABASE_URL: 'https://' + g.PROD_SUPABASE_REF + '.supabase.co' });
+              const prod = g.checkEnvironment({ RAILWAY_ENVIRONMENT_NAME: 'production', NEXT_PUBLIC_SUPABASE_URL: 'https://' + g.PROD_SUPABASE_REF + '.supabase.co' });
+              if (bad.length === 0 || prod.length !== 0) { console.error({ bad, prod }); process.exit(1); }
+              console.log('env-guard OK');
+            });
+          "
+
+      - name: Build with placeholder secrets
+        env:
+          APP_ENV: ci
+          NEXT_TELEMETRY_DISABLED: '1'
+          NEXT_PUBLIC_SUPABASE_URL: https://example.supabase.co
+          NEXT_PUBLIC_SUPABASE_ANON_KEY: ci-placeholder
+          SUPABASE_SERVICE_ROLE_KEY: ci-placeholder
+          NEXT_PUBLIC_APP_URL: http://localhost:3000
+          NEXT_PUBLIC_SITE_URL: http://localhost:3000
+          OCPP_SERVER_URL: http://localhost:3111
+          STRIPE_SECRET_KEY: sk_test_ci_placeholder
+          RESEND_API_KEY: ci-placeholder
+          ANTHROPIC_API_KEY: ci-placeholder
+        run: |
+          # web-push valida el formato de las claves VAPID al cargar el módulo: se generan unas desechables
+          eval "$(node -e "const e=require('crypto').createECDH('prime256v1');e.generateKeys();console.log('export VAPID_PUBLIC_KEY='+e.getPublicKey().toString('base64url')+' VAPID_PRIVATE_KEY='+e.getPrivateKey().toString('base64url'))")"
+          npx next build
