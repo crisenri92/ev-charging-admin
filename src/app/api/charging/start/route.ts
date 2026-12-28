@@ -127,6 +127,8 @@ export async function POST(req: NextRequest) {
       ? new Date(now.getTime() + limitMinutes * 60 * 1000).toISOString()
       : null
 
+    const limitAt = requested ? new Date(now.getTime() + requested * 60 * 1000).toISOString() : null
+
     const insertPayload: Record<string, unknown> = {
       user_id: user.id,
       charger_id: chargerId,
@@ -135,7 +137,7 @@ export async function POST(req: NextRequest) {
       started_at: now.toISOString(),
     }
     if (expiresAt) insertPayload.expires_at = expiresAt
-    if (requested) insertPayload.limit_at = new Date(now.getTime() + requested * 60 * 1000).toISOString()
+    if (limitAt) insertPayload.limit_at = limitAt
 
     let { data: session, error } = await supabase
       .from('charging_sessions')
@@ -210,6 +212,7 @@ export async function POST(req: NextRequest) {
       paymentMethod,
       authorized: !!authorization,
       expiresAt,
+      limitAt,
     })
   } catch (err: any) {
     console.error('[Charging Start] Error:', err)
