@@ -1,0 +1,30 @@
+name: Staging - revisar última carga (solo lectura)
+
+# Consulta de SOLO LECTURA a recargat-staging (datos de prueba) para revisar una carga simulada.
+on:
+  push:
+    branches: [ 'check/staging-db' ]
+
+jobs:
+  revisar:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Verificar destino
+        env:
+          STAGING_DB_URL: ${{ secrets.STAGING_DB_URL }}
+        run: |
+          case "$STAGING_DB_URL" in *lmfvqzqzbhienjzyszgu*) ;; *) echo "::error::no es staging"; exit 1;; esac
+          case "$STAGING_DB_URL" in *gxuqwjeenjxiljdfegqr*) echo "::error::apunta a prod"; exit 1;; esac
+      - name: Consultar
+        env:
+          STAGING_DB_URL: ${{ secrets.STAGING_DB_URL }}
+        run: |
+          psql "$STAGING_DB_URL" -X -v ON_ERROR_STOP=1 <<'SQL'
+          set default_transaction_read_only = on;
+          \x on
+          select s.*, (s.meter_stop - s.meter_start) / 1000.0 as kwh_medidor
+            from charging_sessions s order by created_at desc limit 3;
+          select type, kwh_amount, kwh_before, kwh_after, description, created_at
+            from balance_transactions order by created_at desc limit 5;
+          select u.email, b.kwh_balance from user_balances b join auth.users u on u.id = b.user_id;
+          SQL
