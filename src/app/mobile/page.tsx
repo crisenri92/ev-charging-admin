@@ -21,7 +21,7 @@ interface Charger {
 interface Receipt { chargerName: string; balance: number; sessionId: string; startedAt: string }
 interface ChargeSummary { chargerName: string; energyKwh: number; durationSeconds: number; kwhBalance: number | null; estimated: boolean; powerLoss?: boolean }
 interface Reservation { id: string; charger_id: string; charger_name: string; expires_at: string; duration_minutes: number }
-interface ActiveSession { id?: string; charger_id: string; charger_name: string; started_at: string; charging_started_at?: string | null; expires_at?: string | null }
+interface ActiveSession { id?: string; charger_id: string; charger_name: string; started_at: string; charging_started_at?: string | null; expires_at?: string | null; limit_at?: string | null }
 
 // OCPP "Preparing" sin transacción = cable conectado esperando autorización: es el flujo
 // normal (enchufar y luego iniciar desde la app). Se puede iniciar igual que "Available".
@@ -104,12 +104,13 @@ function ReserveModal({ charger, onConfirm, onCancel, loading }: {
 function StartChargeModal({ charger, onConfirm, onCancel, loading }: {
   charger: Charger; onConfirm: (mins: number | null) => void; onCancel: () => void; loading: boolean
 }) {
-  const [duration, setDuration] = useState<number | null>(60)
+  const [duration, setDuration] = useState<number | null>(null)
+  // null = sin límite de tiempo: el servidor corta igual cuando se agota el saldo en kWh
   const OPTIONS: { label: string; value: number | null }[] = [
+    { label: 'Hasta completar la carga', value: null },
     { label: '30 min', value: 30 },
     { label: '1 hora', value: 60 },
     { label: '2 horas', value: 120 },
-    { label: 'Sin límite', value: null },
   ]
   return (
     <div className="fixed inset-0 bg-black/80 flex items-end justify-center z-50 p-4 pb-8">
@@ -118,10 +119,10 @@ function StartChargeModal({ charger, onConfirm, onCancel, loading }: {
         <h2 className="text-xl font-bold text-white mb-1">Iniciar carga</h2>
         <p className="text-gray-400 text-sm mb-5">{charger.name || charger.id}</p>
         <p className="text-gray-500 text-xs mb-3">¿Por cuánto tiempo?</p>
-        <div className="grid grid-cols-2 gap-2 mb-5">
+        <div className="grid grid-cols-3 gap-2 mb-5">
           {OPTIONS.map(opt => (
             <button key={String(opt.value)} onClick={() => setDuration(opt.value)}
-              className={`py-3 rounded-2xl text-sm font-semibold transition-all ${duration === opt.value ? 'bg-green-600 text-white' : 'bg-gray-800 text-gray-400 hover:bg-gray-700'}`}>
+              className={`${opt.value === null ? 'col-span-3 ' : ''}py-3 rounded-2xl text-sm font-semibold transition-all ${duration === opt.value ? 'bg-green-600 text-white' : 'bg-gray-800 text-gray-400 hover:bg-gray-700'}`}>
               {opt.label}
             </button>
           ))}
@@ -131,7 +132,7 @@ function StartChargeModal({ charger, onConfirm, onCancel, loading }: {
             Se detendrá automáticamente a las {new Date(Date.now() + duration * 60000).toLocaleTimeString('es-EC', { hour: '2-digit', minute: '2-digit' })}
           </p>
         ) : (
-          <p className="text-gray-600 text-xs mb-5">La carga continuará hasta que la detengas manualmente</p>
+          <p className="text-gray-600 text-xs mb-5">La carga sigue hasta que tu auto se llene, la detengas o se agote tu saldo</p>
         )}
         <div className="flex gap-3">
           <button onClick={onCancel} className="flex-1 py-3 bg-gray-800 hover:bg-gray-700 text-white rounded-2xl text-sm font-medium transition-colors">Cancelar</button>
@@ -308,7 +309,9 @@ function ActiveSessionBanner({ session, onStop, stopping }: { session: ActiveSes
     return () => clearInterval(iv)
   }, [timerStart])
 
-  const remaining = useCountdown(session.expires_at)
+  // Sin duración elegida (limit_at vacío) expires_at es solo el corte de respaldo por saldo a potencia
+  // máxima, que el CSMS va moviendo con cada lectura: mostrarlo como "restante" sería engañoso.
+  const remaining = useCountdown(session.limit_at ? session.expires_at : null)
 
   const h = Math.floor(elapsed / 3600)
   const m = Math.floor((elapsed % 3600) / 60)
@@ -337,12 +340,12 @@ function ActiveSessionBanner({ session, onStop, stopping }: { session: ActiveSes
           <p className="text-white font-mono text-xl font-bold">
             {h > 0 ? `${h}:` : ''}{String(m).padStart(2,'0')}:{String(s).padStart(2,'0')}
           </p>
-          {session.expires_at && remaining > 0 ? (
+          {session.limit_at && remaining > 0 ? (
             <p className={`text-xs font-mono ${remaining < 300 ? 'text-red-400' : 'text-gray-400'}`}>
               -{rh > 0 ? `${rh}:` : ''}{String(rm).padStart(2,'0')}:{String(rs).padStart(2,'0')} restante
             </p>
           ) : (
-            <p className="text-gray-500 text-xs">activo</p>
+            <p className="text-gray-500 text-xs">{session.limit_at ? 'activo' : 'hasta completar'}</p>
           )}
         </div>
       </div>
@@ -415,7 +418,7 @@ function MobileContent() {
       fetch('/api/wallet/balance', { headers: { Authorization: `Bearer ${session.access_token}` } })
         .then(r => r.json()).then(d => setBalance(Number(d.kwh_balance ?? 0))).catch(() => {})
       fetchReservations(session.access_token)
-          supabase.from('charging_sessions').select('id, charger_id, started_at, charging_started_at, expires_at, charger_name').eq('user_id', session.user.id).eq('status', 'active').maybeSingle().then(({ data }) => {
+          supabase.from('charging_sessions').select('id, charger_id, started_at, charging_started_at, expires_at, limit_at, charger_name').eq('user_id', session.user.id).eq('status', 'active').maybeSingle().then(({ data }) => {
             if (data) setActiveSession({
               id: data.id,
               charger_id: data.charger_id,
@@ -423,6 +426,7 @@ function MobileContent() {
               started_at: data.started_at || new Date().toISOString(),
               charging_started_at: data.charging_started_at,
               expires_at: data.expires_at,
+              limit_at: data.limit_at,
             })
           })
     })
@@ -436,7 +440,7 @@ function MobileContent() {
         // Resincronizar la carga activa: la reanudada tras un corte de luz, una iniciada en otro
         // dispositivo o una que se perdió por un error de red siempre vuelven a aparecer con su botón Detener.
         const { data, error } = await supabase.from('charging_sessions')
-          .select('id, charger_id, started_at, charging_started_at, expires_at, charger_name')
+          .select('id, charger_id, started_at, charging_started_at, expires_at, limit_at, charger_name')
           .eq('user_id', session.user.id).eq('status', 'active')
           .order('started_at', { ascending: false }).limit(1).maybeSingle()
         if (!error && data) {
@@ -447,6 +451,7 @@ function MobileContent() {
             started_at: data.started_at || new Date().toISOString(),
             charging_started_at: data.charging_started_at,
             expires_at: data.expires_at,
+            limit_at: data.limit_at,
           })
           setSummary(null)
         }
@@ -541,7 +546,7 @@ function MobileContent() {
       const { data: { session } } = await supabase.auth.getSession()
       if (!session) return
       const { data } = await supabase.from('charging_sessions')
-        .select('id, charger_id, started_at, charging_started_at, expires_at, charger_name')
+        .select('id, charger_id, started_at, charging_started_at, expires_at, limit_at, charger_name')
         .eq('user_id', session.user.id).eq('status', 'active').maybeSingle()
       if (!data) return
       clearInterval(iv)
@@ -554,6 +559,7 @@ function MobileContent() {
         started_at: data.started_at || new Date().toISOString(),
         charging_started_at: data.charging_started_at,
         expires_at: data.expires_at,
+        limit_at: data.limit_at,
       })
       setToast({ msg: 'Volvió la luz: tu carga se reanudó automáticamente.', type: 'success' })
     }, 15000)
@@ -610,6 +616,7 @@ function MobileContent() {
         started_at: now,
         charging_started_at: null,
         expires_at: data.expiresAt || null,
+        limit_at: data.limitAt || null,
       })
       setReceipt({ chargerName: data.chargerName || chargerId, balance: Number(data.kwhBalance ?? 0), sessionId: data.sessionId, startedAt: now })
       setBalance(Number(data.kwhBalance ?? 0))
