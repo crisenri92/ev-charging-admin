@@ -1,0 +1,32 @@
+name: Staging - alta de SIM-201-01
+
+# Registra en recargat-staging el cargador simulado OCPP 2.0.1 (copia de SIM-VESTEL-01). Solo staging.
+on:
+  push:
+    branches: [ 'ops/staging-sim-201' ]
+
+jobs:
+  alta:
+    runs-on: ubuntu-latest
+    env:
+      STAGING_DB_URL: ${{ secrets.STAGING_DB_URL }}
+    steps:
+      - name: Verificar destino
+        run: |
+          case "$STAGING_DB_URL" in *gxuqwjeenjxiljdfegqr*) echo "::error::apunta a prod"; exit 1;; esac
+          case "$STAGING_DB_URL" in *lmfvqzqzbhienjzyszgu*) ;; *) echo "::error::no es staging"; exit 1;; esac
+      - name: Alta del cargador
+        run: |
+          psql "$STAGING_DB_URL" -X -v ON_ERROR_STOP=1 <<'SQL'
+          insert into chargers
+          select (jsonb_populate_record(c, jsonb_build_object(
+            'id', 'SIM-201-01', 'name', 'Simulador OCPP 2.0.1 (staging)', 'vendor', 'RecargaT Simulator',
+            'model', 'OCPP201-SIM', 'serial_number', null, 'firmware', null, 'status', 'Offline'))).*
+          from chargers c where id = 'SIM-VESTEL-01'
+          on conflict (id) do nothing;
+          \x on
+          select * from chargers where id = 'SIM-201-01';
+          select left(u.id::text, 20) as idtag, b.kwh_balance from auth.users u
+            join user_balances b on b.user_id = u.id where u.email = 'admin_pruebas@recargat.app';
+          select charger_id, status, created_at from charging_sessions where status = 'active';
+          SQL
