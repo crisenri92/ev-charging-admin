@@ -1,4 +1,4 @@
-name: Staging - alta de SIM-201-01
+name: Staging - carga 2.0.1 con saldo bajo
 
 # Registra en recargat-staging el cargador simulado OCPP 2.0.1 (copia de SIM-VESTEL-01). Solo staging.
 on:
@@ -15,18 +15,36 @@ jobs:
         run: |
           case "$STAGING_DB_URL" in *gxuqwjeenjxiljdfegqr*) echo "::error::apunta a prod"; exit 1;; esac
           case "$STAGING_DB_URL" in *lmfvqzqzbhienjzyszgu*) ;; *) echo "::error::no es staging"; exit 1;; esac
-      - name: Alta del cargador
+      - name: Preparar saldo bajo y sesión, como lo hace la app
         run: |
           psql "$STAGING_DB_URL" -X -v ON_ERROR_STOP=1 <<'SQL'
-          insert into chargers
-          select (jsonb_populate_record(c, jsonb_build_object(
-            'id', 'SIM-201-01', 'name', 'Simulador OCPP 2.0.1 (staging)', 'vendor', 'RecargaT Simulator',
-            'model', 'OCPP201-SIM', 'serial_number', null, 'firmware', null, 'status', 'Offline'))).*
-          from chargers c where id = 'SIM-VESTEL-01'
-          on conflict (id) do nothing;
+          update chargers set latitude = -0.2125 where id = 'SIM-201-01';
+          update user_balances set kwh_balance = 0.30
+            where user_id = (select id from auth.users where email = 'admin_pruebas@recargat.app') and kwh_balance = 0;
+          insert into charging_sessions (user_id, charger_id, charger_name, status, started_at, expires_at)
+            select id, 'SIM-201-01', 'Simulador OCPP 2.0.1 (staging)', 'active', now(), now() + interval '15 min'
+            from auth.users where email = 'admin_pruebas@recargat.app';
+          SQL
+      - name: Esperar el corte y mostrar el cobro
+        run: |
+          Q="select count(*) from charging_sessions where charger_id='SIM-201-01' and status='active'"
+          for i in $(seq 1 50); do [ "$(psql "$STAGING_DB_URL" -XAtc "$Q")" = 0 ] && break; sleep 6; done
+          sleep 3
+          psql "$STAGING_DB_URL" -X -v ON_ERROR_STOP=1 <<'SQL'
           \x on
-          select * from chargers where id = 'SIM-201-01';
-          select left(u.id::text, 20) as idtag, b.kwh_balance from auth.users u
-            join user_balances b on b.user_id = u.id where u.email = 'admin_pruebas@recargat.app';
-          select charger_id, status, created_at from charging_sessions where status = 'active';
+          select status, energy_kwh, cost, duration_seconds, meter_start, meter_stop, meter_last, stop_reason, started_at, ended_at
+            from charging_sessions where charger_id = 'SIM-201-01' order by created_at desc limit 1;
+          select transaction_id, start_meter, stop_meter, energy_kwh, status from sessions where charger_id = 'SIM-201-01' order by start_time desc limit 1;
+          select type, kwh_amount, kwh_before, kwh_after, description from balance_transactions
+            where user_id = (select id from auth.users where email = 'admin_pruebas@recargat.app') order by created_at desc limit 2;
+          SQL
+      - name: Dejar la cuenta como estaba
+        if: always()
+        run: |
+          psql "$STAGING_DB_URL" -X <<'SQL'
+          update charging_sessions set status = 'failed', ended_at = now(), stop_reason = 'Prueba automática sin terminar'
+            where charger_id = 'SIM-201-01' and status = 'active'
+              and user_id = (select id from auth.users where email = 'admin_pruebas@recargat.app');
+          update user_balances set kwh_balance = 0
+            where user_id = (select id from auth.users where email = 'admin_pruebas@recargat.app') and kwh_balance <= 0.30;
           SQL
