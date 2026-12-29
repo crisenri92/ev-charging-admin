@@ -15,4 +15,4 @@ jobs:
           case "$STAGING_DB_URL" in *lmfvqzqzbhienjzyszgu*) ;; *) echo "::error::no es staging"; exit 1;; esac
       - run: psql "$STAGING_DB_URL" -X -v ON_ERROR_STOP=1 -f supabase/migrations/20261229_charge_completed.sql -c "notify pgrst, 'reload schema'"
       - name: Últimas cargas
-        run: psql "$STAGING_DB_URL" -X -c "select charger_id, status, started_at, ended_at, limit_at, stop_reason, energy_kwh, charge_completed_at from charging_sessions order by created_at desc limit 4"
+        run: psql "$STAGING_DB_URL" -X -c "select charger_id, status, started_at, ended_at, limit_at, stop_reason, energy_kwh, charge_completed_at from charging_sessions order by created_at desc limit 4" -c "select id, status from chargers"
