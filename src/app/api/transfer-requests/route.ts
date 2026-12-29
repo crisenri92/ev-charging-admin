@@ -28,6 +28,8 @@ export async function POST(req: NextRequest) {
 
   const body = await req.json()
   const { amount, reference_number, receipt_url } = body
+  // manual: la lectura automática falló y el usuario escribió el monto. Nunca se auto-aprueba.
+  const manual = body.manual === true
 
   if (!amount || typeof amount !== 'number' || amount <= 0 || amount > 10000) {
     return NextResponse.json({ error: 'No se pudo leer el monto del comprobante. Intenta con una imagen más clara.' }, { status: 400 })
@@ -75,6 +77,7 @@ export async function POST(req: NextRequest) {
 
   // Auto-analyze receipt if provided
   let analysis = null
+  let duplicate = false
   {
     try {
       analysis = await analyzeReceipt(await downloadReceipt(db, path), amount)
@@ -91,10 +94,17 @@ export async function POST(req: NextRequest) {
           .neq('id', tr.id)
           .limit(1)
         if (dup2 && dup2.length > 0) {
+          duplicate = true
           analysis = { ...analysis, auto_decision: 'rejected', reason: `Comprobante duplicado (ref ${detectedRef} ya registrada)` }
-        } else if (!refNorm) {
+        } else if (!refNorm || manual) {
+          // Sin número, o escrito a mano: vale el que se lee en la imagen (evita registrar uno mal tecleado)
           await db.from('transfer_requests').update({ reference_number: detectedRef }).eq('id', tr.id)
         }
+      }
+
+      // Datos escritos a mano: siempre decide una persona (salvo duplicado, que no se acredita)
+      if (manual && !duplicate) {
+        analysis = { ...analysis, auto_decision: 'pending', reason: `Monto escrito por el usuario; verificar contra la imagen. ${analysis.reason}` }
       }
 
       // Apply automatic decision
@@ -156,7 +166,7 @@ export async function POST(req: NextRequest) {
       Sentry.captureException(analysisErr, { tags: { feature: 'transfer-receipt' } })
       await db
         .from('transfer_requests')
-        .update({ admin_notes: `Revisión manual: el análisis automático falló (${String(analysisErr?.message ?? analysisErr).slice(0, 200)})` })
+        .update({ admin_notes: `Revisión manual: ${manual ? 'monto escrito por el usuario; ' : ''}el análisis automático falló (${String(analysisErr?.message ?? analysisErr).slice(0, 200)})` })
         .eq('id', tr.id)
     }
   }

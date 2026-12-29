@@ -4,6 +4,8 @@ import { useSearchParams, useRouter } from 'next/navigation'
 import { supabase } from '@/lib/supabase'
 import { MobileToast } from '@/components/MobileToast'
 import { BANK_INFO } from '@/lib/bank-info'
+import { looksLikeReceiptNumber } from '@/lib/voucher-code'
+import { logReceiptEvent } from '@/lib/receipt-client-log'
 import { DEUNA_ENABLED_CLIENT, DEUNA_COMING_SOON_MSG } from '@/lib/deuna-availability'
 
 const QUICK_AMOUNTS = [5, 10, 20, 50]
@@ -62,6 +64,40 @@ function formatElapsed(seconds: number): string {
   return `${m.toString().padStart(2,'0')}:${s.toString().padStart(2,'0')}`
 }
 
+/** "10", "10.50" o "10,50" -> número; null si no es un monto válido. */
+function parseManualAmount(v: string): number | null {
+  const t = v.trim().replace(/^\$\s*/, '')
+  if (!/^\d{1,4}([.,]\d{1,2})?$/.test(t)) return null
+  const n = Number(t.replace(',', '.'))
+  return n > 0 ? n : null
+}
+
+/** Botón que abre el selector de archivos del teléfono y deja rastro si se cancela. */
+function ReceiptPicker({ onFile, className, children }: { onFile: (f: File) => void; className: string; children: React.ReactNode }) {
+  const ref = useRef<HTMLInputElement>(null)
+  useEffect(() => {
+    const el = ref.current
+    if (!el) return
+    const onCancel = () => logReceiptEvent('picker_cancelled')
+    el.addEventListener('cancel', onCancel)
+    return () => el.removeEventListener('cancel', onCancel)
+  }, [])
+  return (
+    <>
+      <input ref={ref} type="file" accept="image/*,application/pdf" className="sr-only" tabIndex={-1} aria-hidden="true"
+        onChange={e => {
+          const f = e.target.files?.[0]
+          e.target.value = '' // permite volver a elegir el mismo archivo
+          if (f) onFile(f)
+        }} />
+      <button type="button" className={className}
+        onClick={() => { logReceiptEvent('picker_opened'); ref.current?.click() }}>
+        {children}
+      </button>
+    </>
+  )
+}
+
 function WalletContent() {
   const searchParams = useSearchParams()
   const router = useRouter()
@@ -90,12 +126,17 @@ function WalletContent() {
   const [ocrLoading, setOcrLoading] = useState(false)
   const [ocrResult, setOcrResult] = useState<OcrResult | null>(null)
   const [ocrError, setOcrError] = useState<string | null>(null)
+  // Si la lectura automática falla, el usuario escribe el monto y el comprobante va a revisión manual
+  const [manualAmount, setManualAmount] = useState('')
+  const [manualReference, setManualReference] = useState('')
   const [copiedField, setCopiedField] = useState<string | null>(null)
   const [uploadProgress, setUploadProgress] = useState(0)
   const [transferApproved, setTransferApproved] = useState(false)
 
   const [voucherCode, setVoucherCode] = useState('')
   const [redeeming, setRedeeming] = useState(false)
+  const [voucherOpen, setVoucherOpen] = useState(false)
+  const [voucherHint, setVoucherHint] = useState(false)
 
   useEffect(() => {
     if (searchParams.get('recharge') === 'success') {
@@ -259,20 +300,26 @@ function WalletContent() {
   }
 
   const handleTransferSubmit = async () => {
-    if (!transferFile || !ocrResult) return
+    if (!transferFile) return
+    const manual = !ocrResult
+    const amount = ocrResult ? ocrResult.amount : parseManualAmount(manualAmount)
+    if (!amount || amount <= 0) { setToast({ msg: 'Escribe el monto que transferiste.', type: 'error' }); return }
+    let step: 'upload_failed' | 'submit_failed' = 'upload_failed'
     setTransferLoading(true)
     setUploadProgress(0)
     try {
       const token = await getToken()
       if (!token) { router.push('/mobile/login'); return }
       const receiptUrl = await uploadReceipt(transferFile)
+      step = 'submit_failed'
       const res = await fetch('/api/transfer-requests', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json', Authorization: 'Bearer ' + token },
         body: JSON.stringify({
-          amount: ocrResult.amount,
-          reference_number: ocrResult.reference_number || undefined,
-          sender_name: ocrResult.sender_name || undefined,
+          amount,
+          reference_number: (ocrResult ? ocrResult.reference_number : manualReference.trim()) || undefined,
+          sender_name: ocrResult?.sender_name || undefined,
+          manual,
           receipt_url: receiptUrl,
         }),
       })
@@ -290,6 +337,7 @@ function WalletContent() {
       setTransferStep('success')
     } catch (err: unknown) {
       const msg = err instanceof Error ? err.message : 'Error desconocido'
+      logReceiptEvent(step, { file: transferFile, detail: msg })
       setToast({ msg, type: 'error' })
     } finally {
       setTransferLoading(false)
@@ -302,18 +350,25 @@ function WalletContent() {
     setOcrResult(null)
     setOcrError(null)
     setOcrLoading(false)
+    setManualAmount('')
+    setManualReference('')
     setTransferStep('bank-info')
     setUploadProgress(0)
   }
 
+  // El archivo se conserva aunque falle la lectura: el usuario puede reintentar o enviarlo a revisión manual.
   const handleFileSelect = async (file: File) => {
+    setTransferStep('form')
     setTransferFile(file)
     setOcrResult(null)
     setOcrError(null)
+    setManualAmount('')
+    setManualReference('')
     setOcrLoading(true)
+    logReceiptEvent('file_selected', { file })
     try {
       const token = await getToken()
-      if (!token) { setOcrError('No autenticado. Recarga la página.'); setOcrLoading(false); return }
+      if (!token) { router.push('/mobile/login'); return }
       const fd = new FormData()
       fd.append('image', file)
       const res = await fetch('/api/ocr', {
@@ -321,18 +376,19 @@ function WalletContent() {
         headers: { authorization: `Bearer ${token}` },
         body: fd,
       })
-      if (!res.ok) throw new Error('OCR failed')
+      if (!res.ok) throw new Error('OCR HTTP ' + res.status)
       const json = await res.json()
       const data: OcrResult = json.data ?? {}
-      if (data.amount == null && !data.reference_number) {
-        setOcrError('No se pudo leer el comprobante. Intenta con una imagen más clara.')
-        setTransferFile(null)
+      if (typeof data.amount !== 'number' || data.amount <= 0) {
+        setManualReference(data.reference_number ?? '')
+        setOcrError('No pudimos leer el monto de tu comprobante.')
+        logReceiptEvent('ocr_failed', { file, detail: 'sin monto' })
       } else {
         setOcrResult(data)
       }
-    } catch {
-      setOcrError('Error al analizar el comprobante. Intenta de nuevo.')
-      setTransferFile(null)
+    } catch (err: unknown) {
+      setOcrError('No pudimos leer tu comprobante automáticamente.')
+      logReceiptEvent('ocr_failed', { file, detail: err instanceof Error ? err.message : String(err) })
     } finally {
       setOcrLoading(false)
     }
@@ -382,6 +438,11 @@ function WalletContent() {
 
   async function redeemVoucher() {
     if (!voucherCode.trim() || redeeming) return
+    if (looksLikeReceiptNumber(voucherCode)) {
+      setVoucherHint(true)
+      logReceiptEvent('receipt_number_in_voucher')
+      return
+    }
     setRedeeming(true)
     try {
       const token = await getToken()
@@ -627,18 +688,19 @@ function WalletContent() {
                 </div>
               </div>
               <p className="text-gray-500 text-xs text-center mb-4">
-                Realiza la transferencia y luego sube el comprobante para acreditar tu saldo automáticamente
+                1. Transfiere a esta cuenta. 2. Sube aquí tu comprobante y acreditamos tu energía.
               </p>
-              <button onClick={() => setTransferStep('form')}
-                className="w-full py-3.5 bg-blue-600 hover:bg-blue-500 active:scale-[0.98] text-white font-semibold rounded-xl transition-all text-sm">
-                Ya transferí, subir comprobante
-              </button>
+              <ReceiptPicker onFile={handleFileSelect}
+                className="w-full py-4 bg-blue-600 hover:bg-blue-500 active:scale-[0.98] text-white font-bold rounded-xl transition-all text-base">
+                📎 Subir comprobante
+              </ReceiptPicker>
+              <p className="text-gray-500 text-xs text-center mt-2">Captura de pantalla, foto o PDF de tu transferencia</p>
             </div>
           )}
 
           {transferStep === 'form' && (
             <div>
-              <button onClick={() => setTransferStep('bank-info')} className="flex items-center gap-1.5 text-gray-400 hover:text-white mb-4 text-sm">
+              <button onClick={() => resetTransfer()} className="flex items-center gap-1.5 text-gray-400 hover:text-white mb-4 text-sm">
                 <svg className="w-4 h-4" fill="none" stroke="currentColor" viewBox="0 0 24 24">
                   <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M15 19l-7-7 7-7" />
                 </svg>
@@ -647,28 +709,11 @@ function WalletContent() {
               <p className="text-xs font-semibold text-gray-400 uppercase tracking-wide mb-4">Subir comprobante</p>
 
               {!transferFile && !ocrLoading && (
-                <div>
-                  {ocrError && (
-                    <div className="bg-red-900/20 border border-red-500/30 rounded-xl px-4 py-3 mb-4 flex items-start gap-2">
-                      <span className="text-red-400 text-lg flex-shrink-0">⚠️</span>
-                      <p className="text-red-300 text-sm">{ocrError}</p>
-                    </div>
-                  )}
-                  <label className="flex flex-col items-center justify-center w-full border-2 border-dashed border-gray-600 bg-gray-800/50 hover:border-blue-500/50 rounded-xl cursor-pointer transition-all">
-                    <input type="file" accept="image/*,application/pdf" className="sr-only"
-                      onChange={e => {
-                        const f = e.target.files?.[0]
-                        if (f) handleFileSelect(f)
-                      }} />
-                    <div className="py-8 text-center px-4">
-                      <svg className="w-10 h-10 text-gray-500 mx-auto mb-3" fill="none" stroke="currentColor" viewBox="0 0 24 24">
-                        <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={1.5} d="M4 16l4.586-4.586a2 2 0 012.828 0L16 16m-2-2l1.586-1.586a2 2 0 012.828 0L20 14m-6-6h.01M6 20h12a2 2 0 002-2V6a2 2 0 00-2-2H6a2 2 0 00-2 2v12a2 2 0 002 2z" />
-                      </svg>
-                      <p className="text-white text-sm font-medium mb-1">Toca para subir captura</p>
-                      <p className="text-gray-500 text-xs">JPG, PNG o PDF · La IA extrae los datos automáticamente</p>
-                    </div>
-                  </label>
-                </div>
+                <ReceiptPicker onFile={handleFileSelect}
+                  className="w-full border-2 border-dashed border-gray-600 bg-gray-800/50 hover:border-blue-500/50 rounded-xl transition-all py-8 text-center px-4">
+                  <span className="block text-white text-sm font-medium mb-1">📎 Toca para elegir tu comprobante</span>
+                  <span className="block text-gray-500 text-xs">JPG, PNG o PDF</span>
+                </ReceiptPicker>
               )}
 
               {ocrLoading && (
@@ -680,6 +725,38 @@ function WalletContent() {
                   </div>
                   <p className="text-white font-medium text-sm">Analizando comprobante...</p>
                   <p className="text-gray-500 text-xs mt-1">La IA está leyendo los datos</p>
+                </div>
+              )}
+
+              {/* Falló la lectura automática: el comprobante no se pierde, va a revisión manual */}
+              {!ocrResult && ocrError && transferFile && !ocrLoading && (
+                <div>
+                  <div className="bg-yellow-900/20 border border-yellow-500/30 rounded-xl px-4 py-3 mb-4">
+                    <p className="text-yellow-200 text-sm font-semibold">{ocrError}</p>
+                    <p className="text-yellow-200/80 text-xs mt-1">Escribe el monto y envíalo igual: lo revisaremos nosotros.</p>
+                  </div>
+                  <p className="text-gray-400 text-xs mb-3 truncate">📎 {transferFile.name}</p>
+                  <label className="block mb-3">
+                    <span className="block text-gray-400 text-xs mb-1">Monto transferido (USD)</span>
+                    <input type="text" inputMode="decimal" placeholder="10.00" value={manualAmount}
+                      onChange={e => setManualAmount(e.target.value)}
+                      className="w-full px-4 py-3 bg-gray-800 border border-gray-700 rounded-xl text-white placeholder-gray-600 focus:outline-none focus:border-blue-500 text-base" />
+                  </label>
+                  <label className="block mb-4">
+                    <span className="block text-gray-400 text-xs mb-1">N.º de comprobante (opcional)</span>
+                    <input type="text" value={manualReference} onChange={e => setManualReference(e.target.value)}
+                      className="w-full px-4 py-3 bg-gray-800 border border-gray-700 rounded-xl text-white focus:outline-none focus:border-blue-500 text-base" />
+                  </label>
+                  <button onClick={handleTransferSubmit} disabled={transferLoading || !parseManualAmount(manualAmount)}
+                    className="w-full py-3.5 bg-blue-600 hover:bg-blue-500 disabled:opacity-40 text-white font-semibold rounded-xl transition-all text-sm mb-2">
+                    {transferLoading ? 'Enviando...' : 'Enviar para revisión'}
+                  </button>
+                  <div className="flex gap-2">
+                    <button onClick={() => handleFileSelect(transferFile)} disabled={transferLoading}
+                      className="flex-1 py-2.5 text-gray-400 hover:text-gray-200 text-sm">Reintentar lectura</button>
+                    <button onClick={() => { setTransferFile(null); setOcrError(null) }} disabled={transferLoading}
+                      className="flex-1 py-2.5 text-gray-400 hover:text-gray-200 text-sm">Cambiar imagen</button>
+                  </div>
                 </div>
               )}
 
@@ -761,21 +838,38 @@ function WalletContent() {
         </div>
       )}
 
-      {/* Voucher */}
+      {/* Código promocional: plegado para que no se confunda con el número de comprobante */}
       <div className="px-4 mb-6">
-        <p className="text-xs font-semibold text-gray-400 uppercase tracking-wide mb-3">Canjear código</p>
-        <div className="flex gap-2">
-          <input type="text" placeholder="Ej: BIENVENIDA"
-            value={voucherCode}
-            onChange={e => setVoucherCode(e.target.value.toUpperCase())}
-            onKeyDown={e => e.key === 'Enter' && redeemVoucher()}
-            className="flex-1 px-4 py-3 bg-gray-800 border border-gray-700 rounded-xl text-white placeholder-gray-600 focus:outline-none focus:border-purple-500 text-sm font-mono tracking-widest transition-all uppercase"
-          />
-          <button onClick={redeemVoucher} disabled={redeeming || !voucherCode.trim()}
-            className="px-5 py-3 bg-purple-700 hover:bg-purple-600 active:scale-95 disabled:opacity-40 text-white font-semibold rounded-xl text-sm transition-all whitespace-nowrap">
-            {redeeming ? '...' : 'Canjear'}
-          </button>
-        </div>
+        <button onClick={() => setVoucherOpen(o => !o)} aria-expanded={voucherOpen}
+          className="w-full flex items-center justify-between py-2 text-gray-400 hover:text-gray-200 text-sm">
+          <span>🎁 ¿Tienes un código promocional?</span>
+          <span className="text-xs">{voucherOpen ? '▲' : '▼'}</span>
+        </button>
+        {voucherOpen && (
+          <div className="mt-2">
+            <div className="flex gap-2">
+              <input type="text" placeholder="Ej: BIENVENIDA"
+                value={voucherCode}
+                onChange={e => { setVoucherCode(e.target.value.toUpperCase()); setVoucherHint(false) }}
+                onKeyDown={e => e.key === 'Enter' && redeemVoucher()}
+                className="flex-1 min-w-0 px-4 py-3 bg-gray-800 border border-gray-700 rounded-xl text-white placeholder-gray-600 focus:outline-none focus:border-purple-500 text-sm font-mono tracking-widest transition-all uppercase"
+              />
+              <button onClick={redeemVoucher} disabled={redeeming || !voucherCode.trim()}
+                className="px-5 py-3 bg-purple-700 hover:bg-purple-600 active:scale-95 disabled:opacity-40 text-white font-semibold rounded-xl text-sm transition-all whitespace-nowrap">
+                {redeeming ? '...' : 'Canjear'}
+              </button>
+            </div>
+            {voucherHint && (
+              <div className="mt-3 bg-yellow-900/20 border border-yellow-500/30 rounded-xl px-4 py-3" role="alert">
+                <p className="text-yellow-200 text-sm mb-3">Ese parece el número de una transferencia. Para acreditarla, sube la captura del comprobante.</p>
+                <ReceiptPicker onFile={f => { setPaymentMethod('transfer'); setVoucherOpen(false); setVoucherHint(false); setVoucherCode(''); handleFileSelect(f); window.scrollTo({ top: 0, behavior: 'smooth' }) }}
+                  className="w-full py-3 bg-blue-600 hover:bg-blue-500 text-white font-semibold rounded-xl text-sm">
+                  📎 Subir comprobante
+                </ReceiptPicker>
+              </div>
+            )}
+          </div>
+        )}
       </div>
 
       {/* Transferencias en revisión / rechazadas */}
