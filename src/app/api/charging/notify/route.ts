@@ -1,8 +1,9 @@
 /**
  * POST /api/charging/notify
- * Lo llama SOLO el CSMS (handlers/power-resume.js) tras un corte de luz durante una carga:
+ * Lo llama SOLO el CSMS (handlers/power-resume.js y handlers/charge-complete.js):
  *  - event "power_resumed": volvió la luz y la carga se reanudó sola.
  *  - event "power_interrupted": la carga no se pudo reanudar (cable desenchufado, sin saldo, etc.).
+ *  - event "charge_complete": el auto lleva 10 min sin pedir energía; la sesión sigue abierta.
  * Avisa al usuario por notificación web y por correo (si RESEND_API_KEY está configurada).
  * Requiere Authorization: Bearer <secreto del CSMS> (CSMS_WEBHOOK_SECRET).
  */
@@ -32,10 +33,12 @@ export async function POST(req: NextRequest) {
     return NextResponse.json({ error: 'Unauthorized' }, { status: 401 })
   }
   try {
-    const { userId, event, reason, chargerId, previousSessionId } = (await req.json()) ?? {}
-    if (!userId || !['power_resumed', 'power_interrupted'].includes(event)) {
+    const { userId, event, reason, chargerId, previousSessionId, sessionId } = (await req.json()) ?? {}
+    if (!userId || !['power_resumed', 'power_interrupted', 'charge_complete'].includes(event)) {
       return NextResponse.json({ error: 'userId y event válidos requeridos' }, { status: 400 })
     }
+
+    if (event === 'charge_complete') return await notifyChargeComplete(userId, sessionId, chargerId)
 
     // Lo cargado hasta el corte y el saldo actual
     let energyKwh: number | null = null
@@ -74,4 +77,27 @@ export async function POST(req: NextRequest) {
     console.error('[charging/notify] Error:', err)
     return NextResponse.json({ error: err instanceof Error ? err.message : 'Error interno' }, { status: 500 })
   }
+}
+
+/** Auto lleno (o en su límite de carga): pedir que libere el cargador. La sesión no se cierra. */
+async function notifyChargeComplete(userId: string, sessionId?: string, chargerId?: string) {
+  if (!sessionId) return NextResponse.json({ error: 'sessionId requerido' }, { status: 400 })
+  const { data: s } = await supabase.from('charging_sessions')
+    .select('status, charger_name, meter_start, meter_last').eq('id', sessionId).eq('user_id', userId).maybeSingle()
+  // Terminó mientras llegaba el aviso: ya no hace falta
+  if (!s || s.status !== 'active') return NextResponse.json({ ok: true, skipped: true })
+
+  const kwh = (Number(s.meter_last ?? 0) - Number(s.meter_start ?? 0)) / 1000
+  const title = '🔋 Carga completa'
+  const body = `Tu auto dejó de tomar energía en ${s.charger_name || chargerId || 'el cargador'}.` +
+    (kwh > 0 ? ` Cargaste ${kwh.toFixed(2)} kWh.` : '') + ' Desconecta el cable para liberar el cargador.'
+
+  const pushed = await sendPushToUser(supabase, userId, { title, body, url: '/mobile', tag: `complete-${sessionId}` })
+  let emailed = false
+  const { data: u } = await supabase.auth.admin.getUserById(userId)
+  if (u?.user?.email) {
+    emailed = await sendEmail(u.user.email, 'Carga completa – RecargaT', `<p>${body}</p><p><a href="${APP_URL}/mobile">Abrir RecargaT</a></p>`)
+  }
+  console.log(`[charging/notify] charge_complete ${sessionId} user ${userId}: push=${pushed} email=${emailed}`)
+  return NextResponse.json({ ok: true, pushed, emailed })
 }

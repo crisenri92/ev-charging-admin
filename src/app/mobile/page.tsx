@@ -21,7 +21,7 @@ interface Charger {
 interface Receipt { chargerName: string; balance: number; sessionId: string; startedAt: string }
 interface ChargeSummary { chargerName: string; energyKwh: number; durationSeconds: number; kwhBalance: number | null; estimated: boolean; powerLoss?: boolean }
 interface Reservation { id: string; charger_id: string; charger_name: string; expires_at: string; duration_minutes: number }
-interface ActiveSession { id?: string; charger_id: string; charger_name: string; started_at: string; charging_started_at?: string | null; expires_at?: string | null; limit_at?: string | null }
+interface ActiveSession { id?: string; charger_id: string; charger_name: string; started_at: string; charging_started_at?: string | null; expires_at?: string | null; limit_at?: string | null; charge_completed_at?: string | null }
 
 // OCPP "Preparing" sin transacción = cable conectado esperando autorización: es el flujo
 // normal (enchufar y luego iniciar desde la app). Se puede iniciar igual que "Available".
@@ -299,7 +299,7 @@ function ChargerCard({ charger, onStart, onReserve, onCancelReservation, loading
 }
 
 
-function ActiveSessionBanner({ session, onStop, stopping }: { session: ActiveSession; onStop: () => void; stopping: boolean }) {
+function ActiveSessionBanner({ session, chargerStatus, onStop, stopping }: { session: ActiveSession; chargerStatus?: string | null; onStop: () => void; stopping: boolean }) {
   const timerStart = session.charging_started_at || session.started_at
   const [elapsed, setElapsed] = useState(0)
   useEffect(() => {
@@ -324,15 +324,21 @@ function ActiveSessionBanner({ session, onStop, stopping }: { session: ActiveSes
   // Hasta que el cargador confirme el inicio real (StartTransaction) la sesión está
   // esperando el cable: se muestra en ámbar para no decir "Cargando" sin energía.
   const waiting = !session.charging_started_at
+  // El auto dejó de pedir energía (SuspendedEV). Solo se dice "completa" cuando el CSMS lo confirma
+  // tras 10 min; antes puede ser una pausa del auto o una carga programada.
+  const completed = !waiting && !!session.charge_completed_at
+  const paused = !waiting && !completed && (chargerStatus || '').toLowerCase() === 'suspendedev'
+  const amber = waiting || paused
+  const title = waiting ? 'Esperando conexión' : completed ? 'Carga completa' : paused ? 'En pausa' : 'Cargando ahora'
   return (
-    <div className={`mx-4 mb-3 rounded-2xl p-4 border ${waiting ? 'bg-amber-900/20 border-amber-700/40' : 'bg-green-900/20 border-green-700/40'}`}>
+    <div className={`mx-4 mb-3 rounded-2xl p-4 border ${amber ? 'bg-amber-900/20 border-amber-700/40' : 'bg-green-900/20 border-green-700/40'}`}>
       <div className="flex items-center justify-between">
         <div className="flex items-center gap-3">
-          <div className={`w-10 h-10 rounded-xl flex items-center justify-center ${waiting ? 'bg-amber-900/40' : 'bg-green-900/40'}`}>
-            <svg className={`w-5 h-5 animate-pulse ${waiting ? 'text-amber-400' : 'text-green-400'}`} fill="currentColor" viewBox="0 0 24 24"><path fillRule="evenodd" d="M14.615 1.595a.75.75 0 01.359.852L12.982 9.75h7.268a.75.75 0 01.548 1.262l-10.5 11.25a.75.75 0 01-1.272-.71l1.992-7.302H3.268a.75.75 0 01-.548-1.262l10.5-11.25a.75.75 0 01.913-.143z" clipRule="evenodd" /></svg>
+          <div className={`w-10 h-10 rounded-xl flex items-center justify-center ${amber ? 'bg-amber-900/40' : 'bg-green-900/40'}`}>
+            <svg className={`w-5 h-5 ${completed ? '' : 'animate-pulse '}${amber ? 'text-amber-400' : 'text-green-400'}`} fill="currentColor" viewBox="0 0 24 24"><path fillRule="evenodd" d="M14.615 1.595a.75.75 0 01.359.852L12.982 9.75h7.268a.75.75 0 01.548 1.262l-10.5 11.25a.75.75 0 01-1.272-.71l1.992-7.302H3.268a.75.75 0 01-.548-1.262l10.5-11.25a.75.75 0 01.913-.143z" clipRule="evenodd" /></svg>
           </div>
           <div>
-            <p className={`text-xs font-semibold uppercase tracking-wide ${waiting ? 'text-amber-400' : 'text-green-400'}`}>{waiting ? 'Esperando conexión' : 'Cargando ahora'}</p>
+            <p className={`text-xs font-semibold uppercase tracking-wide ${amber ? 'text-amber-400' : 'text-green-400'}`}>{title}</p>
             <p className="text-white text-sm font-medium mt-0.5">{session.charger_name}</p>
           </div>
         </div>
@@ -340,21 +346,27 @@ function ActiveSessionBanner({ session, onStop, stopping }: { session: ActiveSes
           <p className="text-white font-mono text-xl font-bold">
             {h > 0 ? `${h}:` : ''}{String(m).padStart(2,'0')}:{String(s).padStart(2,'0')}
           </p>
-          {session.limit_at && remaining > 0 ? (
+          {session.limit_at && remaining > 0 && !completed ? (
             <p className={`text-xs font-mono ${remaining < 300 ? 'text-red-400' : 'text-gray-400'}`}>
               -{rh > 0 ? `${rh}:` : ''}{String(rm).padStart(2,'0')}:{String(rs).padStart(2,'0')} restante
             </p>
           ) : (
-            <p className="text-gray-500 text-xs">{session.limit_at ? 'activo' : 'hasta completar'}</p>
+            <p className="text-gray-500 text-xs">{completed ? 'sin tomar energía' : session.limit_at ? 'activo' : 'hasta completar'}</p>
           )}
         </div>
       </div>
       {waiting && (
         <p className="text-amber-400/90 text-xs mt-3">Esperando que el cargador inicie… conecta el cable al vehículo.</p>
       )}
+      {completed && (
+        <p className="text-green-300 text-xs mt-3">Tu auto dejó de tomar energía. Finaliza y desconecta el cable para liberar el cargador.</p>
+      )}
+      {paused && (
+        <p className="text-amber-400/90 text-xs mt-3">Tu auto no está tomando energía: puede estar lleno, en pausa o con carga programada. Si la retoma, la carga sigue sola.</p>
+      )}
       <button onClick={onStop} disabled={stopping}
         className="mt-3 w-full py-2.5 bg-red-600/90 hover:bg-red-500 disabled:opacity-60 text-white text-sm font-semibold rounded-xl transition-all">
-        {stopping ? 'Deteniendo…' : 'Detener carga'}
+        {stopping ? 'Deteniendo…' : completed ? 'Finalizar carga' : 'Detener carga'}
       </button>
     </div>
   )
@@ -418,7 +430,7 @@ function MobileContent() {
       fetch('/api/wallet/balance', { headers: { Authorization: `Bearer ${session.access_token}` } })
         .then(r => r.json()).then(d => setBalance(Number(d.kwh_balance ?? 0))).catch(() => {})
       fetchReservations(session.access_token)
-          supabase.from('charging_sessions').select('id, charger_id, started_at, charging_started_at, expires_at, limit_at, charger_name').eq('user_id', session.user.id).eq('status', 'active').maybeSingle().then(({ data }) => {
+          supabase.from('charging_sessions').select('*').eq('user_id', session.user.id).eq('status', 'active').maybeSingle().then(({ data }) => {
             if (data) setActiveSession({
               id: data.id,
               charger_id: data.charger_id,
@@ -427,6 +439,7 @@ function MobileContent() {
               charging_started_at: data.charging_started_at,
               expires_at: data.expires_at,
               limit_at: data.limit_at,
+              charge_completed_at: data.charge_completed_at,
             })
           })
     })
@@ -440,7 +453,7 @@ function MobileContent() {
         // Resincronizar la carga activa: la reanudada tras un corte de luz, una iniciada en otro
         // dispositivo o una que se perdió por un error de red siempre vuelven a aparecer con su botón Detener.
         const { data, error } = await supabase.from('charging_sessions')
-          .select('id, charger_id, started_at, charging_started_at, expires_at, limit_at, charger_name')
+          .select('*')
           .eq('user_id', session.user.id).eq('status', 'active')
           .order('started_at', { ascending: false }).limit(1).maybeSingle()
         if (!error && data) {
@@ -452,6 +465,7 @@ function MobileContent() {
             charging_started_at: data.charging_started_at,
             expires_at: data.expires_at,
             limit_at: data.limit_at,
+            charge_completed_at: data.charge_completed_at,
           })
           setSummary(null)
         }
@@ -524,12 +538,19 @@ function MobileContent() {
     if (!activeId) return
     const iv = setInterval(async () => {
       const { data, error } = await supabase.from('charging_sessions')
-        .select('status, charging_started_at').eq('id', activeId).maybeSingle()
+        .select('*').eq('id', activeId).maybeSingle()
       // Un error de red no significa que la carga terminó: no ocultar el botón Detener por eso
       if (error) return
       if (!data) { setActiveSession(null); return }
       if (data.status === 'active') {
-        if (data.charging_started_at) setActiveSession(s => s && s.id === activeId && !s.charging_started_at ? { ...s, charging_started_at: data.charging_started_at } : s)
+        // charge_completed_at aparece cuando el auto se llena y se borra si vuelve a cargar
+        const completedAt = data.charge_completed_at ?? null
+        setActiveSession(s => {
+          if (!s || s.id !== activeId) return s
+          const startedAt = s.charging_started_at || data.charging_started_at
+          if (startedAt === s.charging_started_at && completedAt === (s.charge_completed_at ?? null)) return s
+          return { ...s, charging_started_at: startedAt, charge_completed_at: completedAt }
+        })
         return
       }
       clearInterval(iv)
@@ -546,7 +567,7 @@ function MobileContent() {
       const { data: { session } } = await supabase.auth.getSession()
       if (!session) return
       const { data } = await supabase.from('charging_sessions')
-        .select('id, charger_id, started_at, charging_started_at, expires_at, limit_at, charger_name')
+        .select('*')
         .eq('user_id', session.user.id).eq('status', 'active').maybeSingle()
       if (!data) return
       clearInterval(iv)
@@ -560,6 +581,7 @@ function MobileContent() {
         charging_started_at: data.charging_started_at,
         expires_at: data.expires_at,
         limit_at: data.limit_at,
+        charge_completed_at: data.charge_completed_at,
       })
       setToast({ msg: 'Volvió la luz: tu carga se reanudó automáticamente.', type: 'success' })
     }, 15000)
@@ -568,7 +590,7 @@ function MobileContent() {
 
   async function stopCharge() {
     if (!activeSession || stopping) return
-    if (!window.confirm('¿Detener la carga ahora?')) return
+    if (!window.confirm(activeSession.charge_completed_at ? '¿Finalizar la carga?' : '¿Detener la carga ahora?')) return
     setStopping(true)
     try {
       const { data: { session } } = await supabase.auth.getSession()
@@ -759,7 +781,7 @@ function MobileContent() {
         </div>
       )}
 
-      {activeSession && <ActiveSessionBanner session={activeSession} onStop={stopCharge} stopping={stopping} />}
+      {activeSession && <ActiveSessionBanner session={activeSession} chargerStatus={chargers.find(c => c.id === activeSession.charger_id)?.status} onStop={stopCharge} stopping={stopping} />}
 
       {mapView && (
         <div className="mb-0">
