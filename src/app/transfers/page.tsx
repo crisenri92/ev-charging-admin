@@ -23,6 +23,11 @@ function parseConfidence(notes: string | null): number | null {
   return m ? Number(m[1]) / 100 : null
 }
 
+/** URL firmada de Storage: la extensión está antes del '?'. */
+function isPdf(url: string): boolean {
+  return /\.pdf(\?|$)/i.test(url)
+}
+
 function fmtDate(iso: string) {
   return new Date(iso).toLocaleString('es-EC', { timeZone: 'America/Guayaquil', dateStyle: 'short', timeStyle: 'short' })
 }
@@ -156,7 +161,10 @@ export default function TransfersPage() {
                     )}
                   </div>
                 </div>
-                {tr.receipt_url && (
+                {tr.receipt_url && isPdf(tr.receipt_url) && (
+                  <a href={tr.receipt_url} target="_blank" rel="noreferrer" className="flex-shrink-0 text-sm text-blue-600 underline">Ver PDF</a>
+                )}
+                {tr.receipt_url && !isPdf(tr.receipt_url) && (
                   <div className="flex-shrink-0">
                     <button onClick={() => setPreviewImage(tr.receipt_url)} className="block">
                       <img src={tr.receipt_url} alt="Comprobante" className="w-20 h-20 object-cover rounded border border-gray-200 cursor-pointer hover:opacity-80" />
