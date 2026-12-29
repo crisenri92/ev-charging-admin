@@ -1,0 +1,48 @@
+name: Staging - activar cron stop-expired
+
+# Programa en recargat-staging (y SOLO ahí) el job pg_cron 'recargat-stop-expired', que cada minuto
+# llama al admin de STAGING para cortar sesiones vencidas (saldo agotado o tiempo elegido).
+# Se dispara con push a ops/staging-cron. Nunca imprime el secreto.
+on:
+  push:
+    branches: [ 'ops/staging-cron' ]
+
+jobs:
+  cron:
+    runs-on: ubuntu-latest
+    env:
+      STAGING_DB_URL: ${{ secrets.STAGING_DB_URL }}
+      CRON_SECRET: ${{ secrets.CRON_SECRET }}
+    steps:
+      - name: Verificar destino
+        run: |
+          case "$STAGING_DB_URL" in *lmfvqzqzbhienjzyszgu*) ;; *) echo "::error::no es staging"; exit 1;; esac
+          case "$STAGING_DB_URL" in *gxuqwjeenjxiljdfegqr*) echo "::error::apunta a prod"; exit 1;; esac
+          [ ${#CRON_SECRET} -ge 16 ] || { echo "::error::CRON_SECRET corto o vacío"; exit 1; }
+      - name: Programar job en staging
+        run: |
+          psql "$STAGING_DB_URL" -X -q -v ON_ERROR_STOP=1 -v secret="$CRON_SECRET" <<'SQL'
+          create extension if not exists pg_net;
+          delete from vault.secrets where name = 'recargat_cron_secret';
+          select vault.create_secret(:'secret', 'recargat_cron_secret') is not null as secreto_guardado;
+          select cron.unschedule(jobid) from cron.job where jobname = 'recargat-stop-expired';
+          select cron.schedule('recargat-stop-expired', '* * * * *', $job$
+            select net.http_get(
+              url := 'https://ev-charging-admin-staging.up.railway.app/api/admin/cron/stop-expired',
+              headers := jsonb_build_object('Authorization', 'Bearer ' ||
+                (select decrypted_secret from vault.decrypted_secrets where name = 'recargat_cron_secret')),
+              timeout_milliseconds := 30000
+            );
+          $job$) as jobid;
+          select jobname, schedule, active from cron.job;
+          SQL
+      - name: Comprobar que el admin de staging responde 200
+        run: |
+          sleep 150
+          psql "$STAGING_DB_URL" -X -v ON_ERROR_STOP=1 <<'SQL'
+          select status, start_time from cron.job_run_details
+            where jobid = (select jobid from cron.job where jobname = 'recargat-stop-expired')
+            order by start_time desc limit 3;
+          select id, status_code, left(content, 200) as respuesta, created
+            from net._http_response order by created desc limit 3;
+          SQL
