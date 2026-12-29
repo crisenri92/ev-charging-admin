@@ -2,7 +2,7 @@
 export const BANK_INFO = {
   bank: 'Banco Pichincha',
   name: 'Christian Flores',
-  account: '2203417047',
+  account: '2217188455',
   type: 'Transaccional',
   id: '1720026937',
   email: 'crisenri92@gmail.com',

@@ -58,7 +58,7 @@ ${amountHint}
 Busca:
 1. Señales de edición digital: píxeles inconsistentes, fuentes mezcladas, números que no encajan, fondos editados
 2. Formato bancario válido: membrete del banco, número de referencia/folio, fecha, monto, concepto, sellos
-3. Beneficiario/destino: extrae el número de cuenta destino (puede venir enmascarado, p. ej. ****7047) y el nombre del beneficiario tal como aparecen. NO asumas ni completes datos que no se vean.
+3. Beneficiario/destino: extrae el número de cuenta destino (puede venir enmascarado, p. ej. ****1234) y el nombre del beneficiario tal como aparecen. NO asumas ni completes datos que no se vean.
 4. Estado de la operación: debe decir "exitosa", "completada", "aplicada" o equivalente — NO "pendiente" o "rechazada"
 5. Coherencia interna: el monto en números debe coincidir con el monto en letras si aparece
 
@@ -76,7 +76,7 @@ Responde ÚNICAMENTE con este JSON exacto (sin markdown, sin explicación adicio
   "bank_detected": "Banco Pichincha",
   "date_detected": "2026-12-07",
   "reference_detected": "125210986",
-  "beneficiary_account_detected": "****7047",
+  "beneficiary_account_detected": "****1234",
   "beneficiary_name_detected": "CHRISTIAN FLORES",
   "reason": "Comprobante Banco Pichincha con número válido, monto claro, estado exitoso, sin señales de edición"
 }
