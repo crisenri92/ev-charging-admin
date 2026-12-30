@@ -1,4 +1,4 @@
-name: Staging - revisar SIM-201-01 (solo lectura)
+name: Staging - revisar SIM-201-01 y IOCHARGER-TEST
 
 # Registra en recargat-staging el cargador simulado OCPP 2.0.1 (copia de SIM-VESTEL-01). Solo staging.
 on:
@@ -15,6 +15,9 @@ jobs:
         run: |
           case "$STAGING_DB_URL" in *gxuqwjeenjxiljdfegqr*) echo "::error::apunta a prod"; exit 1;; esac
           case "$STAGING_DB_URL" in *lmfvqzqzbhienjzyszgu*) ;; *) echo "::error::no es staging"; exit 1;; esac
+      - name: Potencia de IOCHARGER-TEST para la prueba (equipo de 22 kW)
+        run: |
+          psql "$STAGING_DB_URL" -X -v ON_ERROR_STOP=1 -c "update chargers set max_power_kw = 22 where id = 'IOCHARGER-TEST' and max_power_kw = 7.2 returning id, max_power_kw"
       - name: Consultar
         run: |
           psql "$STAGING_DB_URL" -X -v ON_ERROR_STOP=1 <<'SQL'
