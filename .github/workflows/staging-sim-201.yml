@@ -19,8 +19,18 @@ jobs:
         run: |
           psql "$STAGING_DB_URL" -X -v ON_ERROR_STOP=1 <<'SQL'
           set default_transaction_read_only = on;
-          select id, model, firmware, status, connected_at, last_heartbeat, now() from chargers;
+          select id, name, model, status, max_power_kw, connector_count, is_test, last_heartbeat, now() from chargers;
           select charger_id, status, energy_kwh, cost, meter_start, meter_stop, stop_reason, started_at, ended_at
-            from charging_sessions order by created_at desc limit 4;
+            from charging_sessions order by created_at desc limit 10;
           select u.email, b.kwh_balance from user_balances b join auth.users u on u.id = b.user_id;
           SQL
+      - name: Autenticación de IOCHARGER-TEST
+        run: |
+          H=https://ev-charging-csms-staging.up.railway.app
+          curl -fsS $H/health; echo
+          t() { echo "$1 -> $(curl -s -o /dev/null -m 10 -w '%{http_code}' --http1.1 -H 'Connection: Upgrade' -H 'Upgrade: websocket' -H 'Sec-WebSocket-Version: 13' -H 'Sec-WebSocket-Key: dGhlIHNhbXBsZSBub25jZQ==' -H 'Sec-WebSocket-Protocol: ocpp1.6' "${@:3}" "$H/ocpp/$2")"; }
+          t 'sin clave' IOCHARGER-TEST
+          t 'clave falsa' IOCHARGER-TEST -u IOCHARGER-TEST:clave-falsa-de-prueba
+          t 'ID en minúsculas' iocharger-test
+          t 'ID no registrado' NO-EXISTE-01
+          t 'ruta sin /ocpp/' ../IOCHARGER-TEST --path-as-is
