@@ -68,8 +68,8 @@ export default function DashboardPage() {
       try {
         const { data: chargers } = await supabase.from('chargers').select('status')
         const total = chargers?.length ?? 0
-        const available = chargers?.filter(c => c.status === 'Available').length ?? 0
-        const charging = chargers?.filter(c => c.status === 'Charging').length ?? 0
+        const available = chargers?.filter(c => ['Available', 'Preparing'].includes(c.status)).length ?? 0
+        const charging = chargers?.filter(c => ['Charging', 'SuspendedEV', 'SuspendedEVSE', 'Finishing'].includes(c.status)).length ?? 0
         const offline = chargers?.filter(c => c.status === 'Offline' || c.status === 'Unavailable').length ?? 0
 
         let totalKwh: number | null = null

@@ -1,5 +1,6 @@
 import { NextRequest, NextResponse } from 'next/server'
 import { createClient } from '@supabase/supabase-js'
+import { chargerStatusFromCsms, lastSeen } from '@/lib/charger-status'
 
 const supabase = createClient(process.env.NEXT_PUBLIC_SUPABASE_URL!, process.env.SUPABASE_SERVICE_ROLE_KEY!)
 const OCPP_URL = process.env.OCPP_SERVER_URL || 'https://ev-charging-csms-production.up.railway.app'
@@ -37,9 +38,7 @@ export async function GET(req: NextRequest) {
 
     for (const oc of ocppChargers) {
       const ocppId = oc.id
-      const lastHeartbeatMs = oc.lastHeartbeat ? Date.now() - new Date(oc.lastHeartbeat).getTime() : Infinity
-      const isOnline = lastHeartbeatMs < 300_000
-      const status = isOnline ? 'Available' : 'Offline'
+      const status = chargerStatusFromCsms(oc)
 
       let resolvedId: string | null = null
       if (chargerIdSet.has(ocppId)) {
@@ -58,7 +57,7 @@ export async function GET(req: NextRequest) {
         continue
       }
 
-      resolved.push({ ocppId, resolvedId, status, lastHeartbeat: oc.lastHeartbeat || null, connectors: oc.connectors || [] })
+      resolved.push({ ocppId, resolvedId, status, lastHeartbeat: lastSeen(oc), connectors: oc.connectors || [] })
     }
 
     // M-4: Batch update chargers in ONE upsert instead of N individual updates
@@ -76,13 +75,12 @@ export async function GET(req: NextRequest) {
     // M-4: Batch upsert connectors
     const connectorRows: any[] = []
     for (const r of resolved) {
-      const isOnline = r.status === 'Available'
       if (r.connectors.length > 0) {
         for (const conn of r.connectors) {
           connectorRows.push({
             charger_id: r.resolvedId,
             connector_id: conn.connectorId ?? conn.id ?? 1,
-            status: conn.status || (isOnline ? 'Available' : 'Offline'),
+            status: conn.status || r.status,
             error_code: conn.errorCode || null,
             updated_at: new Date().toISOString(),
           })
