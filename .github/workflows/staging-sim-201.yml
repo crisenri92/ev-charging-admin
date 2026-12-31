@@ -23,8 +23,9 @@ jobs:
           psql "$STAGING_DB_URL" -X -v ON_ERROR_STOP=1 <<'SQL'
           set default_transaction_read_only = on;
           select id, name, model, status, max_power_kw, connector_count, is_test, last_heartbeat, now() from chargers;
-          select charger_id, status, energy_kwh, cost, meter_start, meter_stop, stop_reason, started_at, ended_at
-            from charging_sessions order by created_at desc limit 10;
+          select charger_id, status, energy_kwh, cost, meter_start, meter_last, meter_stop, stop_reason, started_at, ended_at
+            from charging_sessions order by created_at desc limit 6;
+          select transaction_id, status, start_meter, stop_meter, energy_kwh, stop_reason, start_time, stop_time from sessions where charger_id = 'IOCHARGER-TEST' order by start_time desc limit 6;
           select u.email, b.kwh_balance from user_balances b join auth.users u on u.id = b.user_id;
           SQL
       - name: Autenticación de IOCHARGER-TEST
