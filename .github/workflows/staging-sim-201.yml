@@ -28,3 +28,5 @@ jobs:
           select transaction_id, status, start_meter, stop_meter, energy_kwh, stop_reason, start_time, stop_time from sessions where charger_id = 'IOCHARGER-TEST' order by start_time desc limit 6;
           select u.email, b.kwh_balance from user_balances b join auth.users u on u.id = b.user_id;
           SQL
+      - name: Estado en el CSMS
+        run: curl -fsS https://ev-charging-csms-staging.up.railway.app/api/chargers | jq -c '.[] | select(.id=="IOCHARGER-TEST") | del(.sessionHistory)' | sed 's/^/CSMS /'
